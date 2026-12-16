@@ -1,0 +1,295 @@
+"""Exercise FastAPI and PostgreSQL in isolated Docker containers, sharing only a Unix socket."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCKER = ["docker", "--context", "desktop-linux"]
+DATABASE = "ldc_008_009_validation"
+DB_IMAGE = "sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7"
+TEST_IMAGE = "ldc-008-009-test:20261216"
+PYTHON_IMAGE = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+
+
+def docker(*args, data=None, env=None):
+    return subprocess.check_output([*DOCKER, *args], input=data, env=env, timeout=180).decode().strip()
+
+
+def isolation(name):
+    (info,) = json.loads(docker("inspect", name))
+    host, bridge = info["HostConfig"], info["NetworkSettings"]
+    assert info["Config"]["Labels"]["ldc.validation.task"] == "008-009"
+    assert host["NetworkMode"] == "none" and not host["Privileged"]
+    assert not host["PublishAllPorts"] and not host["PortBindings"] and not bridge["Ports"]
+    assert docker("exec", name, "ls", "/sys/class/net") == "lo"
+    return info
+
+
+def build_test_image():
+    # Only dependency metadata enters the build. Application code and tests are mounted
+    # later, read-only, in a network-disabled container.
+    with tempfile.TemporaryDirectory(prefix="ldc-008-deps-") as directory:
+        context = Path(directory)
+        (context / "pyproject.toml").write_bytes((ROOT / "backend/pyproject.toml").read_bytes())
+        (context / "Dockerfile").write_text(
+            f"FROM {PYTHON_IMAGE}\nWORKDIR /build\nCOPY pyproject.toml .\n"
+            "RUN python -m pip install --no-cache-dir '.[test]'\nWORKDIR /suite\n",
+            encoding="utf-8",
+        )
+        subprocess.run([*DOCKER, "build", "--tag", TEST_IMAGE, directory], check=True, timeout=300)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", action="store_true", help="Build the pinned Python test image first")
+    parser.add_argument("--case", help="Restrict pytest to a case expression")
+    args = parser.parse_args()
+    assert docker("context", "inspect", "desktop-linux", "--format", "{{.Endpoints.docker.Host}}") == (
+        "npipe:////./pipe/dockerDesktopLinuxEngine"
+    )
+    assert docker("info", "--format", "{{.Name}} {{.OSType}}") == "docker-desktop linux"
+    if args.build:
+        build_test_image()
+    nonce = secrets.token_hex(5)
+    name = f"ldc-008-009-pg-{nonce}"
+    tests = f"ldc-008-009-py-{nonce}"
+    volume = f"ldc-008-009-socket-{nonce}"
+    socket = "/ldc-socket"
+    data = "/ldc-test/pg"
+    password = secrets.token_hex(24)
+    worker_password = secrets.token_hex(24)
+    peer_password = secrets.token_hex(24)
+    fixture_password = secrets.token_hex(24)
+    key = secrets.token_hex(32)
+    manifest = json.loads((ROOT / "docs/database/implementation/006b_migration_manifest.json").read_text())
+    files = sorted((ROOT / "supabase/migrations").glob("*.sql"))
+    assert [file.name for file in files[:9]] == manifest["migrations"]
+    assert [file.name for file in files[9:]] == [
+        "20261216001000_security_runtime_groups.sql",
+        "20261216001100_security_private_storage_policies.sql",
+        "20261216001200_signed_identity_interface.sql",
+        "20261216001300_shared_service_interfaces.sql",
+    ]
+
+    def psql(source, *options):
+        payload = source.encode("utf-8") if isinstance(source, str) else source
+        return docker(
+            "exec",
+            "-i",
+            "-u",
+            "postgres",
+            name,
+            "psql",
+            "-X",
+            "-w",
+            "-qAt",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-h",
+            socket,
+            "-d",
+            DATABASE,
+            *options,
+            "-f",
+            "-",
+            data=payload,
+        )
+
+    docker("volume", "create", "--label", "ldc.validation.task=008-009", volume)
+    socket_mount = f"type=volume,src={volume},dst={socket}"
+    created = []
+    try:
+        db_id = docker(
+            "create",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--label",
+            "ldc.validation.task=008-009",
+            "--tmpfs",
+            "/ldc-test:rw,nosuid,nodev,size=1g",
+            "--mount",
+            socket_mount,
+            "--name",
+            name,
+            "--entrypoint",
+            "/bin/sh",
+            DB_IMAGE,
+            "-c",
+            "exec sleep infinity",
+        )
+        created.append((name, db_id))
+        docker("start", name)
+        pg = isolation(name)
+        assert set(pg["HostConfig"]["Tmpfs"]) == {"/ldc-test"}
+        assert [(m["Name"], m["Destination"]) for m in pg["Mounts"]] == [(volume, socket)]
+        docker("exec", name, "/bin/sh", "-ec", f"mkdir -m 700 {data}; chown postgres {data} {socket}")
+        docker(
+            "exec",
+            "-u",
+            "postgres",
+            name,
+            "initdb",
+            "-D",
+            data,
+            "--auth-local=peer",
+            "--auth-host=reject",
+            "--locale=C",
+            "--encoding=UTF8",
+        )
+        docker(
+            "exec",
+            "-u",
+            "postgres",
+            name,
+            "/bin/sh",
+            "-ec",
+            f"printf 'local all ldc_runtime_test,ldc_worker_test,ldc_worker_peer,ldc_fixture_test scram-sha-256\\n' > {data}/pg_hba.test; "
+            f"cat {data}/pg_hba.conf >> {data}/pg_hba.test; mv {data}/pg_hba.test {data}/pg_hba.conf",
+        )
+        docker(
+            "exec",
+            "-u",
+            "postgres",
+            name,
+            "pg_ctl",
+            "-D",
+            data,
+            "-l",
+            "/ldc-test/postgres.log",
+            "-o",
+            f"-c listen_addresses='' -c unix_socket_directories={socket} -c cluster_name={name}",
+            "-w",
+            "start",
+        )
+        docker("exec", "-u", "postgres", name, "createdb", "-h", socket, DATABASE)
+        target = psql(
+            "SELECT current_database(), current_setting('cluster_name'), "
+            "current_setting('server_version'), inet_server_addr() IS NULL;"
+        )
+        assert target == f"{DATABASE}|{name}|17.12|t", target
+        print("Verified socket-only PostgreSQL 17.12 and isolated disposable target.", flush=True)
+        psql(
+            """
+            CREATE ROLE anon NOLOGIN;
+            CREATE ROLE authenticated NOLOGIN;
+            CREATE ROLE service_role NOLOGIN BYPASSRLS;
+            CREATE SCHEMA storage;
+            CREATE TABLE storage.buckets (id text PRIMARY KEY);
+            CREATE TABLE storage.objects (id text PRIMARY KEY, bucket_id text REFERENCES storage.buckets);
+            ALTER TABLE storage.buckets ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+            CREATE SCHEMA extensions;
+            CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+        """,
+            "-1",
+        )
+        for file in files:
+            content = file.read_bytes()
+            psql(content, "-1")
+            print("Executed", file.name, hashlib.sha256(content).hexdigest()[:12], flush=True)
+        psql(
+            "CREATE ROLE ldc_runtime_test LOGIN PASSWORD '" + password + "';\n"
+            "GRANT ldc_app_runtime TO ldc_runtime_test;\n"
+            "CREATE ROLE ldc_worker_test LOGIN PASSWORD '" + worker_password + "';\n"
+            "CREATE ROLE ldc_worker_peer LOGIN PASSWORD '" + peer_password + "';\n"
+            "GRANT ldc_worker_runtime TO ldc_worker_test,ldc_worker_peer;\n"
+            "CREATE ROLE ldc_fixture_test LOGIN PASSWORD '" + fixture_password + "';\n"
+            "INSERT INTO ldc_access.identity_trust (issuer,proof_key) VALUES "
+            "('https://auth.fixture.invalid/auth/v1',decode('" + key + "','hex'));\n",
+            "-1",
+        )
+        fixture = ROOT / "backend/tests/integration/008_009_fixture.sql"
+        psql(fixture.read_bytes(), "-1")
+        psql((fixture.parent / "010_011_fixture.sql").read_bytes(), "-1")
+        env = dict(
+            os.environ,
+            LDC_TEST_DATABASE_URL=f"postgresql+psycopg://ldc_runtime_test:{password}@/{DATABASE}?host={socket}",
+            LDC_TEST_CONTEXT_KEY=key,
+            LDC_TEST_CLUSTER=name,
+            LDC_TEST_WORKER_URL=f"postgresql+psycopg://ldc_worker_test:{worker_password}@/{DATABASE}?host={socket}",
+            LDC_TEST_PEER_URL=f"postgresql+psycopg://ldc_worker_peer:{peer_password}@/{DATABASE}?host={socket}",
+            LDC_TEST_FIXTURE_URL=f"postgresql+psycopg://ldc_fixture_test:{fixture_password}@/{DATABASE}?host={socket}",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        mounts = [
+            f"type=bind,src={ROOT / 'backend' / file},dst=/suite/{file},readonly"
+            for file in ("app", "tests", "pyproject.toml")
+        ]
+        test_id = docker(
+            "create",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--label",
+            "ldc.validation.task=008-009",
+            "--name",
+            tests,
+            "--mount",
+            socket_mount + ",readonly",
+            *(value for mount in mounts for value in ("--mount", mount)),
+            *(
+                value
+                for k in (
+                    "LDC_TEST_DATABASE_URL",
+                    "LDC_TEST_CONTEXT_KEY",
+                    "LDC_TEST_CLUSTER",
+                    "LDC_TEST_WORKER_URL",
+                    "LDC_TEST_PEER_URL",
+                    "LDC_TEST_FIXTURE_URL",
+                    "PYTHONDONTWRITEBYTECODE",
+                )
+                for value in ("--env", k)
+            ),
+            "--entrypoint",
+            "/bin/sh",
+            TEST_IMAGE,
+            "-c",
+            "exec sleep infinity",
+            env=env,
+        )
+        created.append((tests, test_id))
+        docker("start", tests)
+        test_info = isolation(tests)
+        assert all(not mount["RW"] for mount in test_info["Mounts"])
+        options = ["-k", args.case] if args.case else []
+        result = subprocess.run(
+            [
+                *DOCKER,
+                "exec",
+                tests,
+                "python",
+                "-B",
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                *options,
+            ],
+            check=False,
+            timeout=120,
+        )
+        result.check_returncode()
+    finally:
+        for container, identifier in reversed(created):
+            observed = docker("inspect", container, "--format", "{{.Id}}")
+            assert re.fullmatch(r"[a-f0-9]{64}", observed) and observed == identifier
+            docker("rm", "-f", container)
+        (evidence,) = json.loads(docker("volume", "inspect", volume))
+        assert evidence["Name"] == volume and evidence["Labels"]["ldc.validation.task"] == "008-009"
+        docker("volume", "rm", volume)
+        print("Removed only the two task containers and their temporary socket volume.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
