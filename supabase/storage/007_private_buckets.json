@@ -1,0 +1,43 @@
+{
+  "project_id": "ldc-staging-storage",
+  "db": {
+    "migrations": {
+      "enabled": false
+    },
+    "seed": {
+      "enabled": false
+    }
+  },
+  "storage": {
+    "enabled": true,
+    "buckets": {
+      "ldc-profile": {
+        "public": false
+      },
+      "ldc-event-media": {
+        "public": false
+      },
+      "ldc-site-media": {
+        "public": false
+      },
+      "ldc-announcement-files": {
+        "public": false
+      },
+      "ldc-gallery-private": {
+        "public": false
+      },
+      "ldc-finance-proof": {
+        "public": false
+      },
+      "ldc-certificates": {
+        "public": false
+      },
+      "ldc-report-exports": {
+        "public": false
+      },
+      "ldc-quarantine": {
+        "public": false
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+# Database access strategy recommendation
+
+**Q26 remains open.** For a persistent FastAPI service, start evaluation with a restricted non-owner application principal and direct PostgreSQL connectivity where available. If the hosting network needs a pooler, evaluate session mode first. Consider transaction pooling only after the real driver and transaction-local identity tests pass. Reserve a separate direct or compatible session connection and credential for migration work. This is a design recommendation. No hosted role, database connection, policy or FastAPI integration was created.
+
+| Option | Suitable use | SQLAlchemy and context implications | Evidence needed |
+| --- | --- | --- | --- |
+| Direct | Persistent FastAPI service or dedicated migrations with approved connectivity. | Start with one bounded app-managed SQLAlchemy pool per environment/process group, one session per operation and one explicit transaction. Avoid long transactions and separate runtime from migration principal. | TLS and routing, actual IPv4/IPv6 connectivity, effective role grants, database connection budget and proof of cleanup after errors. |
+| Session pooling | Persistent app on a network where direct routing is unsuitable. | Keep verified authorization transaction-local despite session affinity. Measure combined application and pooler load and verify prepared statement behavior with the chosen driver. | Provider plan/endpoints, connection budget, reuse/cancellation tests and driver compatibility. |
+| Transaction pooling | Bursty application and short transactional work, when justified. | Treat backend connections as interchangeable after a transaction. Consider disabling a second pool and prepared statement features as required by the actual driver/pooler. No session-only context. | Current Supavisor/PgBouncer mode, statement compatibility and complete transaction-bound claim/rollback isolation. |
+| JWT-scoped Data API | Separately approved read or narrow command surface only. | Trust provider-scoped JWT and qualified role policies; do not expose internal modules simply to supply identity context. | Approved exposure, explicit role/policy tests and coherent transactions for each permitted path. |
+
+[Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres) · [SQLAlchemy pool configuration](https://docs.sqlalchemy.org/en/20/core/pooling.html)
+
+## Trust and privilege
+
+1. FastAPI verifies token signature and expected algorithm against an approved issuer trust source, verifies issuer, audience, expiry, subject/environment and assurance requirements, and separately checks the current local revocable account binding. Reject missing, stale and unauthorized context. Never accept identity headers or client role declarations as server authority. Confirm signing configuration and claim semantics under Q37. [Supabase JWTs](https://supabase.com/docs/guides/auth/jwts)
+2. Open the intended database transaction under the restricted runtime connection. Set identity context transaction-locally through the trusted server mechanism after JWT verification. Each protected path uses verified current scope and owner/actor rules. Context must be absent outside the transaction and never persist across pool reuse. Prevent untrusted clients from setting identity context via arbitrary SQL or generic exposed commands.
+3. Commit or rollback and close the session. Verify sequential requests under two users on the same reused connection after commit, rollback, cancellation and retry. Unset, forged and stale local context must fail closed. Test explicit table ownership, role inheritance and policy bypass properties in Task 007. [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)
+4. Provision distinct narrowly scoped application, migration and worker principals later. Migration owns schema changes by reviewed process. Application and worker principals have no protected table ownership or unrestricted bypass; workers only execute assigned operation types. Out-of-band admin secrets remain restricted and unused unless a separately reviewed operation needs them.
+
+See [physical access and storage](../physical/access_and_storage.md), [table-level RLS preparation](../physical/rls_preparation.md) and [security prerequisites](security_prerequisites.md).

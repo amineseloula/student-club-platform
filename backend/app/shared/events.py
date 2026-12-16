@@ -1,0 +1,49 @@
+"""Versioned reference-only contracts for future business modules."""
+
+from enum import StrEnum
+from typing import Literal
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
+
+
+class EventName(StrEnum):
+    MEMBERSHIP_APPROVED = "membership.approved"
+    MEMBERSHIP_RENEWED = "membership.renewed"
+    ROLE_ASSIGNED = "role.assigned"
+    REGISTRATION_CONFIRMED = "registration.confirmed"
+    RESERVATION_EXPIRED = "reservation.expired"
+    PAYMENT_VERIFIED = "payment.verified"
+    WAIVER_APPROVED = "waiver.approved"
+    ANNOUNCEMENT_PUBLISHED = "announcement.published"
+    CERTIFICATE_ISSUED = "certificate.issued"
+
+
+OWNERS = {
+    EventName.MEMBERSHIP_APPROVED: "identity",
+    EventName.MEMBERSHIP_RENEWED: "identity",
+    EventName.ROLE_ASSIGNED: "identity",
+    EventName.REGISTRATION_CONFIRMED: "events",
+    EventName.RESERVATION_EXPIRED: "events",
+    EventName.PAYMENT_VERIFIED: "finance",
+    EventName.WAIVER_APPROVED: "finance",
+    EventName.ANNOUNCEMENT_PUBLISHED: "communications",
+    EventName.CERTIFICATE_ISSUED: "events",
+}
+
+
+class DomainEventV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    version: Literal[1] = 1
+    kind: EventName
+    producer: Literal["identity", "events", "finance", "communications"]
+    effect_id: UUID
+    resource_id: UUID
+    occurred_at: AwareDatetime
+    correlation_id: UUID
+
+    @model_validator(mode="after")
+    def owning_module(self) -> "DomainEventV1":
+        if self.producer != OWNERS[self.kind]:
+            raise ValueError("The event must be emitted by its owning module")
+        return self

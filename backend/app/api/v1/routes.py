@@ -1,0 +1,27 @@
+"""Initial authenticated API routes."""
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from app.dependencies.auth import CurrentActor
+
+router = APIRouter(prefix="/api/v1")
+
+
+class IdentitySummary(BaseModel):
+    account_authenticated: bool = True
+    institutional_email_verified: bool = True
+    student_verified: bool
+    club_identity: bool
+    active_membership: bool
+    dues_satisfied: bool | None
+
+
+@router.get("/me", response_model=IdentitySummary, tags=["identity"])
+async def me(actor: CurrentActor) -> IdentitySummary:
+    return IdentitySummary(
+        student_verified=actor.facts.student_verified,
+        club_identity=actor.facts.club_identity,
+        active_membership=actor.facts.active_membership,
+        dues_satisfied=actor.facts.dues_satisfied,
+    )
