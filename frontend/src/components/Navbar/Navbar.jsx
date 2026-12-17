@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../context/useAuth';
+import { useIdentityCopy } from '../../context/useIdentityCopy';
 import styles from './Navbar.module.css';
 import clubLogo from '../../assets/logo.jpg';
 
@@ -15,7 +16,9 @@ const NAV_LINKS = [
 export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
   const { user, isAuthenticated, isBoardMember, logout } = useAuth();
+  const { message } = useIdentityCopy();
 
   useEffect(() => {
     const handleScroll = () => {
@@ -26,6 +29,10 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
   }, []);
 
   const closeMobile = () => setIsMobileOpen(false);
+  const signOut = async () => {
+    setLogoutError('');
+    try { await logout(); } catch (error) { setLogoutError(error.code || 'unavailable'); }
+  };
 
   return (
     <header className={`${styles.navbar} ${scrolled ? styles.navbarScrolled : ''}`}>
@@ -68,8 +75,8 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                   Espace bureau
                 </a>
               )}
-              <span className={styles.userPill}>{user.name.split(' ')[0]}</span>
-              <button type="button" className={styles.loginLinkBtn} onClick={logout}>
+              <a href="#/membre/profil" className={styles.userPill}>Mon profil</a>
+              <button type="button" className={styles.loginLinkBtn} onClick={signOut}>
                 Déconnexion
               </button>
             </>
@@ -145,6 +152,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
           <div className={styles.mobileDivider} />
           {isAuthenticated ? (
             <>
+              <a href="#/membre/profil" className={styles.mobileLoginLink} onClick={closeMobile}>Mon profil</a>
               {isBoardMember && (
                 <a href="#/bureau/messages" className={styles.mobileLoginLink} onClick={closeMobile}>
                   Espace bureau ({user.name.split(' ')[0]})
@@ -155,7 +163,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                 className={styles.mobileCtaBtn}
                 onClick={() => {
                   closeMobile();
-                  logout();
+                  void signOut();
                 }}
               >
                 Déconnexion
@@ -193,6 +201,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
           )}
         </nav>
       )}
+      {logoutError && <p role="alert">{message(logoutError)}</p>}
     </header>
   );
 }

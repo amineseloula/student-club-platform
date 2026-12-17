@@ -24,6 +24,7 @@ class VerifiedIdentity:
     email: str
     aal: str
     mfa_at: datetime | None
+    email_confirmed_at: datetime | None = None
 
 
 class SupabaseAuth:
@@ -164,7 +165,10 @@ class SupabaseAuth:
             email, confirmed = user.get("email"), user.get("email_confirmed_at")
             if not isinstance(email, str) or not EMAIL.fullmatch(email) or not isinstance(confirmed, str):
                 raise forbidden()
-            verified_at = datetime.fromisoformat(confirmed)
+            try:
+                verified_at = datetime.fromisoformat(confirmed)
+            except ValueError:
+                raise forbidden() from None
             if verified_at.tzinfo is None or verified_at > datetime.now(UTC):
                 raise forbidden()
         except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
@@ -184,4 +188,4 @@ class SupabaseAuth:
             else []
         )
         mfa_at = datetime.fromtimestamp(max(instants), UTC) if instants else None
-        return VerifiedIdentity(subject, session, email.lower(), aal, mfa_at)
+        return VerifiedIdentity(subject, session, email.lower(), aal, mfa_at, verified_at)

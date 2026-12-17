@@ -1,6 +1,7 @@
 """Validated settings for independent local, staging and production instances."""
 
 from ipaddress import ip_network
+from pathlib import PureWindowsPath
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -58,7 +59,13 @@ class Settings(BaseSettings):
                 raise ValueError("Unexpected runtime database connection parameter")
             if self.environment == "local":
                 host = url.query.get("host")
-                if host is not None and (not isinstance(host, str) or not host.startswith("/")):
+                if host is not None and (
+                    not isinstance(host, str)
+                    or not (
+                        host.startswith("/")
+                        or (len(host) > 2 and host[1:3] == ":/" and PureWindowsPath(host).is_absolute())
+                    )
+                ):
                     raise ValueError("An explicit local socket path is required in the query host")
                 if (
                     credential is self.worker_database_url

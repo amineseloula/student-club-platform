@@ -38,12 +38,12 @@ const BOARD_HEADER = {
   defaultLang: 'EN',
 };
 
-export default function BoardLayout({ activePage = 'overview', breadcrumbTitle = 'Overview', children }) {
+export default function BoardLayout({ activePage = 'overview', breadcrumbTitle = 'Overview', statusCard, children }) {
   return (
     <MemberLayout
       activePage={activePage}
       breadcrumbTitle={breadcrumbTitle}
-      sidebarProps={BOARD_SIDEBAR}
+      sidebarProps={statusCard ? { ...BOARD_SIDEBAR, statusCard } : BOARD_SIDEBAR}
       headerProps={BOARD_HEADER}
     >
       {children}

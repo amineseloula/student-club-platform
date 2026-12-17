@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAuth } from '../../context/useAuth';
 import styles from './MemberHeader.module.css';
 
 // Arabic is written right-to-left, so the whole page direction changes with the language.
@@ -15,8 +16,11 @@ export default function MemberHeader({
   roleBadgeTone = 'success', // 'success' (green) or 'info' (blue)
   userRole = 'Membre',
   defaultLang = 'FR',
+  userName,
 }) {
   const [activeLang, setActiveLang] = useState(defaultLang);
+  const { user } = useAuth();
+  const displayName = userName || user?.name || 'LDC';
 
   const handleLangChange = (lang) => {
     setActiveLang(lang);
@@ -82,9 +86,9 @@ export default function MemberHeader({
           href="#/membre/profil"
           className={styles.profileBtn}
         >
-          <div className={styles.avatar}>AM</div>
+          <div className={styles.avatar} aria-hidden="true">{displayName.slice(0, 2).toUpperCase()}</div>
           <div className={styles.userInfo}>
-            <span className={styles.userName}>Amine Meziane</span>
+            <span className={styles.userName}>{displayName}</span>
             <span className={styles.userRole}>{userRole}</span>
           </div>
           <span className={styles.chevron}>›</span>

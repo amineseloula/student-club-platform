@@ -76,6 +76,7 @@ def main():
         "20261216001100_security_private_storage_policies.sql",
         "20261216001200_signed_identity_interface.sql",
         "20261216001300_shared_service_interfaces.sql",
+        "20261217001400_account_and_student_verification.sql",
     ]
 
     def psql(source, *options):
@@ -182,6 +183,7 @@ def main():
             CREATE ROLE anon NOLOGIN;
             CREATE ROLE authenticated NOLOGIN;
             CREATE ROLE service_role NOLOGIN BYPASSRLS;
+            CREATE ROLE supabase_auth_admin NOLOGIN;
             CREATE SCHEMA storage;
             CREATE TABLE storage.buckets (id text PRIMARY KEY);
             CREATE TABLE storage.objects (id text PRIMARY KEY, bucket_id text REFERENCES storage.buckets);
@@ -210,6 +212,7 @@ def main():
         fixture = ROOT / "backend/tests/integration/008_009_fixture.sql"
         psql(fixture.read_bytes(), "-1")
         psql((fixture.parent / "010_011_fixture.sql").read_bytes(), "-1")
+        psql((ROOT / "backend/tests/modules/identity/013a_identity_fixture.sql").read_bytes(), "-1")
         env = dict(
             os.environ,
             LDC_TEST_DATABASE_URL=f"postgresql+psycopg://ldc_runtime_test:{password}@/{DATABASE}?host={socket}",

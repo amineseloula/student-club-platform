@@ -2,6 +2,7 @@ import { useState } from 'react';
 import AuthModal from './components/AuthModal/AuthModal';
 import BoardLayout from './components/BoardLayout/BoardLayout';
 import PublicLayout from './components/PublicLayout/PublicLayout';
+import RequireAccount from './components/RequireAccount/RequireAccount';
 import RequireBoardAuth from './components/RequireBoardAuth/RequireBoardAuth';
 import { AuthProvider } from './context/AuthContext';
 import { matchRoute, useHashPath } from './router/hashRouter';
@@ -44,6 +45,7 @@ import SettingsPage from './pages/member/Settings/SettingsPage';
 import RegistrationConfirmedPage from './pages/member/RegistrationConfirmed/RegistrationConfirmedPage';
 import AdminApp from './admin/App';
 import AuthPage from './pages/Auth/AuthPage';
+import { BoardVerificationPage, StudentVerificationPage } from './pages/Identity/VerificationPages';
 import StatusPage from './pages/Status/StatusPage';
 
 const MEMBER_PAGES_WITH_LAYOUT = new Set([
@@ -63,6 +65,7 @@ const ROUTES = [
   { path: '/inscription', type: 'auth', mode: 'signup' },
   { path: '/mot-de-passe-oublie', type: 'auth', mode: 'forgot' },
   { path: '/reinitialiser-mot-de-passe', type: 'auth', mode: 'reset' },
+  { path: '/verification-email', type: 'auth', mode: 'confirm' },
   { path: '/candidature/en-attente', type: 'status', kind: 'pending' },
   { path: '/candidature/refusee', type: 'status', kind: 'rejected' },
   { path: '/403', type: 'status', kind: '403' },
@@ -91,6 +94,7 @@ const ROUTES = [
   { path: '/membre/annonces/:id', type: 'member', activePage: 'announcements', breadcrumbTitle: 'Annonce', component: AnnouncementDetailPage },
   { path: '/membre/notifications', type: 'member', activePage: 'notifications', breadcrumbTitle: 'Notifications', component: NotificationsPage },
   { path: '/membre/profil', type: 'member', activePage: 'profile', breadcrumbTitle: 'Mon profil', component: ProfilePage },
+  { path: '/membre/verification', type: 'studentVerification' },
   { path: '/membre/parametres', type: 'member', activePage: 'settings', breadcrumbTitle: 'Paramètres', component: SettingsPage },
 
   // Board Administration (Protected)
@@ -107,6 +111,7 @@ const ROUTES = [
   { path: '/bureau/candidatures', type: 'board', activePage: 'applications', breadcrumbTitle: 'Applications', component: ApplicationsPage },
   { path: '/bureau/budget', type: 'board', activePage: 'budget', breadcrumbTitle: 'Budget', component: BudgetPage },
   { path: '/bureau/messages', type: 'board', activePage: 'messages', breadcrumbTitle: 'Contact messages', component: ContactMessagesPage },
+  { path: '/bureau/verifications', type: 'boardVerification' },
   { path: '/bureau/actualites', type: 'admin', adminPage: 'actualites', breadcrumbTitle: 'Actualités du site' },
   { path: '/bureau/galerie', type: 'admin', adminPage: 'galerie', breadcrumbTitle: 'Galerie du site' },
   { path: '/bureau/pages', type: 'admin', adminPage: 'pages-site', breadcrumbTitle: 'Pages du site' },
@@ -185,10 +190,14 @@ function AppContent() {
         <PageComponent params={matched.params} onRequireAuth={openLoginModal} />
       </PublicLayout>
     );
+  } else if (matched.route.type === 'studentVerification') {
+    screen = <RequireAccount><StudentVerificationPage /></RequireAccount>;
+  } else if (matched.route.type === 'boardVerification') {
+    screen = <RequireAccount review><BoardVerificationPage /></RequireAccount>;
   } else if (matched.route.type === 'board') {
     const BoardPageComponent = matched.route.component;
     screen = (
-      <RequireBoardAuth onOpenLogin={() => openLoginModal({ subtitle: 'Connectez-vous avec un compte du bureau (ex. amine@estin.dz).' })}>
+      <RequireBoardAuth onOpenLogin={openLoginModal}>
         <BoardLayout
           activePage={matched.route.activePage}
           breadcrumbTitle={matched.route.breadcrumbTitle}
@@ -216,9 +225,12 @@ function AppContent() {
         {memberPage}
       </MemberLayout>
     );
+    screen = <RequireAccount member={MemberPageComponent !== ProfilePage}>{screen}</RequireAccount>;
   } else if (matched.route.type === 'admin') {
     const adminPageMap = {};
-    screen = <AdminApp key={matched.route.adminPage} initialPage={adminPageMap[matched.route.adminPage] || matched.route.adminPage} />;
+    screen = <RequireBoardAuth onOpenLogin={openLoginModal}>
+      <AdminApp key={matched.route.adminPage} initialPage={adminPageMap[matched.route.adminPage] || matched.route.adminPage} />
+    </RequireBoardAuth>;
   }
 
   return (

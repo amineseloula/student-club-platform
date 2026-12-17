@@ -9,6 +9,9 @@ lerna-debug.log*
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 reports
+!/reports/
+/reports/*
+!/reports/013A1_A2_authentication_and_student_verification.md
 figma_screenshots_organized
 
 # Runtime data
