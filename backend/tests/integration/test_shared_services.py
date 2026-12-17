@@ -2,16 +2,16 @@
 
 import asyncio
 import os
+import subprocess
 import sys
 from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from conftest import verified
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
-from test_postgres_identity import target as target
-from test_postgres_identity import verified
 
 from app.core.config import Settings
 from app.core.errors import ApiError
@@ -296,18 +296,17 @@ async def test_rollback_of_uncommitted_worker_claim(services):
 async def test_worker_entry_point(services):
     db, api, _, _, fixture = services
     receipt = await submit(db, api, command("notification.synthetic.v1", channel="email", language="ar"))
-    child = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-B",
-        "-m",
-        "app.workers",
-        "--once",
-        env={"LDC_WORKER_DATABASE_URL": os.environ["LDC_TEST_WORKER_URL"], "PYTHONDONTWRITEBYTECODE": "1"},
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    worker_env = {key: os.environ[key] for key in ("SYSTEMROOT",) if key in os.environ}
+    child = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-B", "-m", "app.workers", "--once"],
+        env=worker_env
+        | {"LDC_WORKER_DATABASE_URL": os.environ["LDC_TEST_WORKER_URL"], "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True,
+        timeout=8,
+        check=False,
     )
-    out, _ = await asyncio.wait_for(child.communicate(), timeout=8)
-    assert child.returncode == 0 and b"synthetic job" in out
+    assert child.returncode == 0 and b"synthetic job" in child.stdout
     async with fixture.connect() as conn:
         assert (
             await conn.scalar(

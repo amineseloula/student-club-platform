@@ -1,10 +1,13 @@
 import { useAuth } from '../../context/useAuth';
+import RequireAccount from '../RequireAccount/RequireAccount';
 import Button from '../Button/Button';
 import Panel from '../Panel/Panel';
 import styles from './RequireBoardAuth.module.css';
 
 export default function RequireBoardAuth({ onOpenLogin, children }) {
-  const { user, isAuthenticated, isBoardMember, logout } = useAuth();
+  const { user, isAuthenticated, isBoardMember, logout, phase, account } = useAuth();
+
+  if (phase !== 'active' && phase !== 'signedOut') return <RequireAccount>{children}</RequireAccount>;
 
   if (!isAuthenticated) {
     return (
@@ -37,16 +40,17 @@ export default function RequireBoardAuth({ onOpenLogin, children }) {
             <span className={`${styles.badge} ${styles.badgeDanger}`}>403 · Access Restricted</span>
             <h1 className={styles.title}>Board authorization required</h1>
             <p className={styles.desc}>
-              You are signed in as <strong>{user.name}</strong> ({user.role}). Only authorized board members can view
+              You are signed in as <strong>{user.name}</strong>. Only authorized board members can view
               and manage contact messages.
             </p>
             <div className={styles.actions}>
               <Button variant="secondary" href="#/">
                 Return to Home Page
               </Button>
+              {account.review_mfa_required && <Button href="#/bureau/verifications">Verify your authenticator</Button>}
               <Button
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   onOpenLogin?.();
                 }}
               >

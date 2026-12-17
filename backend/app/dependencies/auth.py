@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.errors import forbidden
 from app.security.authentication import VerifiedIdentity
@@ -18,14 +19,24 @@ async def identity(request: Request, _bearer: Annotated[object, Depends(bearer)]
     return await request.app.state.auth.authenticate(request.headers.getlist("authorization"))
 
 
-async def actor(
-    request: Request, auth_identity: Annotated[VerifiedIdentity, Depends(identity)]
-) -> AsyncIterator[Actor]:
+AuthenticatedIdentity = Annotated[VerifiedIdentity, Depends(identity)]
+
+
+async def connection(request: Request, _identity: AuthenticatedIdentity) -> AsyncIterator[AsyncConnection]:
     async with request.app.state.database.transaction() as connection:
-        yield await request.app.state.database.resolve(connection, auth_identity)
+        yield connection
 
 
-CurrentActor = Annotated[Actor, Depends(actor, scope="function")]
+IdentityConnection = Annotated[AsyncConnection, Depends(connection, scope="function")]
+
+
+async def actor(
+    request: Request, auth_identity: AuthenticatedIdentity, connection: IdentityConnection
+) -> Actor:
+    return await request.app.state.database.resolve(connection, auth_identity)
+
+
+CurrentActor = Annotated[Actor, Depends(actor)]
 
 
 def verified_student(current: CurrentActor) -> Actor:

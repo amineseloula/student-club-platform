@@ -111,7 +111,9 @@ class Database:
             ):
                 raise unavailable()
 
-    async def actor_parameters(self, connection: AsyncConnection, identity: VerifiedIdentity) -> dict:
+    async def actor_parameters(
+        self, connection: AsyncConnection, identity: VerifiedIdentity, *, operation: str | None = None
+    ) -> dict:
         secret = self.settings.context_key
         issuer = self.settings.issuer
         if self.worker or secret is None or issuer is None:
@@ -125,21 +127,33 @@ class Database:
         """)
             )
         ).one()
+        key = bytes.fromhex(secret.get_secret_value())
         proof = signed_context(
-            bytes.fromhex(secret.get_secret_value()),
+            key,
             issuer,
             identity,
             challenge.pid,
             challenge.xid,
             challenge.epoch,
         )
-        return {
+        parameters = {
             "issuer": issuer,
             "subject": str(identity.subject),
             "email": identity.email,
             "epoch": challenge.epoch,
             "proof": proof,
         }
+        if operation is not None:
+            if identity.email_confirmed_at is None:
+                raise forbidden()
+            confirmed = int(identity.email_confirmed_at.timestamp())
+            descriptor = f"ldc-identity-command-v1\n{proof}\n{operation}\n{confirmed}\n{identity.aal}"
+            parameters.update(
+                confirmed=confirmed,
+                aal=identity.aal,
+                assurance=hmac.new(key, descriptor.encode("utf-8"), hashlib.sha256).hexdigest(),
+            )
+        return parameters
 
     async def resolve(self, connection: AsyncConnection, identity: VerifiedIdentity) -> Actor:
         data = await connection.scalar(

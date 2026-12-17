@@ -1,7 +1,10 @@
 """Synthetic Supabase JWT and live user-endpoint doubles for the local test suite."""
 
 import json
+import os
+import re
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -9,6 +12,12 @@ import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+
+from app.core.config import Settings
+from app.db.database import Database
+from app.security.authentication import VerifiedIdentity
 
 ISSUER = "https://auth.fixture.invalid/auth/v1"
 CONTEXT_KEY = "ab" * 32
@@ -81,3 +90,47 @@ class Provider:
 def provider():
     instance = Provider()
     return SimpleNamespace(state=instance, transport=httpx.MockTransport(instance))
+
+
+def verified(n, aal="aal2"):
+    return VerifiedIdentity(
+        fixture_id(n), fixture_id(8000 + n), f"fixture{n}@estin.dz", aal, datetime.now(UTC)
+    )
+
+
+@pytest.fixture
+async def target():
+    url = os.environ.get("LDC_TEST_DATABASE_URL")
+    key = os.environ.get("LDC_TEST_CONTEXT_KEY")
+    cluster = os.environ.get("LDC_TEST_CLUSTER")
+    if not url or not key or not cluster:
+        pytest.skip("Requires the guarded disposable socket-only PostgreSQL runner")
+    assert re.fullmatch(r"ldc-008-009-pg-[a-f0-9]{10}", cluster)
+    parsed = make_url(url)
+    assert parsed.username == "ldc_runtime_test" and parsed.database == "ldc_008_009_validation"
+    socket = parsed.query.get("host", "")
+    assert parsed.host is None and set(parsed.query) == {"host"}
+    assert socket == "/ldc-socket" or re.fullmatch(r"[A-Za-z]:/.+/\.cache/013a-pg-[a-f0-9]{10}", socket)
+    settings = Settings(
+        database_url=url,
+        auth_enabled=True,
+        issuer=ISSUER,
+        publishable_key="sb_publishable_fixture",
+        context_key=key,
+        pool_size=1,
+    )
+    db = Database(settings)
+    try:
+        async with db.transaction() as conn:
+            true_target = (
+                await conn.execute(
+                    text("""
+                SELECT current_database(), current_setting('cluster_name'),
+                       inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''
+            """)
+                )
+            ).one()
+            assert tuple(true_target) == ("ldc_008_009_validation", cluster, True)
+        yield settings, db
+    finally:
+        await db.close()

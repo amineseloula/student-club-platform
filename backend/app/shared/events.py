@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
 
 
 class EventName(StrEnum):
+    STUDENT_VERIFICATION_DECIDED = "student_verification.decided"
     MEMBERSHIP_APPROVED = "membership.approved"
     MEMBERSHIP_RENEWED = "membership.renewed"
     ROLE_ASSIGNED = "role.assigned"
@@ -20,6 +21,7 @@ class EventName(StrEnum):
 
 
 OWNERS = {
+    EventName.STUDENT_VERIFICATION_DECIDED: "identity",
     EventName.MEMBERSHIP_APPROVED: "identity",
     EventName.MEMBERSHIP_RENEWED: "identity",
     EventName.ROLE_ASSIGNED: "identity",

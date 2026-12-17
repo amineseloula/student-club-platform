@@ -4,7 +4,9 @@ BEGIN
     IF current_database() <> 'ldc_008_009_validation'
        OR current_setting('cluster_name') !~ '^ldc-008-009-pg-[0-9a-f]{10}$'
        OR current_setting('listen_addresses') <> '' OR inet_server_addr() IS NOT NULL
-       OR current_setting('data_directory') <> '/ldc-test/pg' THEN
+       OR (current_setting('data_directory') <> '/ldc-test/pg'
+           AND NOT (current_setting('data_directory') ~ '^[A-Za-z]:/.+/[.]cache/013a-[a-z0-9_]+/data$'
+               AND current_setting('unix_socket_directories') ~ '^[A-Za-z]:/.+/[.]cache/013a-pg-[0-9a-f]{10}$')) THEN
         RAISE EXCEPTION 'Synthetic fixture requires the verified socket-only Task 008/009 cluster';
     END IF;
 END;

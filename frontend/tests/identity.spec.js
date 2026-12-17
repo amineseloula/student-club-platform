@@ -1,0 +1,277 @@
+import { expect, test } from '@playwright/test';
+
+const studentEmail = 'student@estin.dz';
+const userId = '00000000-0000-4000-8000-000000000125';
+const secondEmail = 'another.student@estin.dz';
+const sampleCase = { id: '00000000-0000-4000-8000-000000000395', status: 'pending', submitted_identifier: '00125',
+  submitted_at: '2026-01-02T10:00:00Z', evidence_description: 'Justificatif synthétique' };
+const reviewPermission = { permission: 'identity.verification.review', operation: 'review', scope: 'student_verification' };
+
+async function mockIdentity(page, options = {}) {
+  let accountBound = Boolean(options.board);
+  let refreshCount = 0;
+  let passwordUpdated = false;
+  let providerLogout = false;
+  let confirmationSent = false;
+  let recoverySent = false;
+  let aal2 = false;
+  let decision = '';
+  let submitted = null;
+  const sentKeys = new Set();
+  let profile = { preferred_name: null, biography: null, profile_contact: null, preferred_language_code: null, revision: 1 };
+  let user = {
+    id: userId, email: studentEmail, email_confirmed_at: '2026-01-01T00:00:00Z', aud: 'authenticated',
+    factors: options.board ? [{ id: 'factor-id', factor_type: 'totp', status: 'verified' }] : [],
+  };
+  const session = () => {
+    const expiry = Math.floor(Date.now() / 1000) + 3600;
+    const token = btoa('{}').replaceAll('=', '') + '.' + btoa(JSON.stringify({ exp: expiry, sub: user.id, aal: aal2 ? 'aal2' : 'aal1' })).replaceAll('=', '') + '.signature';
+    return { access_token: token, refresh_token: 'refresh-fixture', token_type: 'bearer', expires_in: 3600, expires_at: expiry, user };
+  };
+  const account = () => ({
+    availability: options.availability || (accountBound ? 'active' : 'unbound'),
+    person_id: user.id, institutional_email_verified: true, student_verified: decision === 'verified',
+    club_identity: false, active_membership: false, dues_satisfied: null,
+    permissions: options.board && aal2 ? [reviewPermission] : [],
+    management_available: Boolean(options.board && aal2),
+    review_mfa_required: Boolean(options.board && !aal2),
+  });
+
+  await page.route('https://auth.fixture.invalid/auth/v1/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const body = request.postDataJSON() || {};
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
+      'access-control-allow-headers': '*',
+      'access-control-expose-headers': 'x-supabase-api-version',
+      'x-supabase-api-version': '2024-01-01',
+    };
+    const send = (json, status = 200) => route.fulfill({ json, status, headers });
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.endsWith('/signup')) {
+      confirmationSent = Boolean(body.code_challenge) && url.searchParams.get('redirect_to')?.endsWith('?auth=confirm');
+      return send({ user: { ...user, email_confirmed_at: null } });
+    }
+    if (url.pathname.endsWith('/recover')) {
+      recoverySent = Boolean(body.code_challenge) && url.searchParams.get('redirect_to')?.endsWith('?auth=recovery');
+      if (body.email === secondEmail) return send({ code: 'user_not_found', msg: 'Synthetic unknown user' }, 404);
+      return send({});
+    }
+    if (url.pathname.endsWith('/token')) {
+      if (body.email === secondEmail) {
+        user = { ...user, id: '00000000-0000-4000-8000-000000000126', email: secondEmail };
+        profile = { preferred_name: 'Deuxième profil', biography: null, profile_contact: null, preferred_language_code: null, revision: 1 };
+      }
+      if (url.searchParams.get('grant_type') === 'refresh_token') refreshCount += 1;
+      if (url.searchParams.get('grant_type') === 'pkce') {
+        expect(body.auth_code).toBe('synthetic-one-time-code');
+        expect(body.code_verifier).toBeTruthy();
+      }
+      return send(session());
+    }
+    if (url.pathname.endsWith('/user')) {
+      if (request.method() === 'PUT') passwordUpdated = body.password === 'NewPassword-2026';
+      return send(user);
+    }
+    if (url.pathname.endsWith('/challenge')) return send({ id: 'challenge-id', type: 'totp', expires_at: 1800000000 });
+    if (url.pathname.endsWith('/verify')) {
+      expect(body.code).toBe('123456');
+      aal2 = true;
+      return send(session());
+    }
+    if (url.pathname.endsWith('/logout')) {
+      providerLogout = true;
+      return route.fulfill({ status: 204, headers });
+    }
+    return send({ code: 'test_unexpected' }, 400);
+  });
+
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace('/api/v1', '');
+    const send = (json, status = 200) => route.fulfill({ json, status });
+    if (!request.headers().authorization?.startsWith('Bearer ')) return send({ error: { code: 'unauthenticated' } }, 401);
+    if (path === '/me/onboarding') {
+      accountBound = true;
+      return send(account());
+    }
+    if (path === '/me/account') return send(account());
+    if (path === '/me/profile') {
+      if (options.refresh && refreshCount === 0) return send({ error: { code: 'unauthenticated' } }, 401);
+      if (request.method() === 'PATCH') {
+        const { expected_revision, ...changes } = request.postDataJSON();
+        expect(expected_revision).toBe(profile.revision);
+        profile = { ...profile, ...changes, revision: profile.revision + 1 };
+      }
+      return send(profile);
+    }
+    if (path === '/verification-requests/options') return send({
+      programs: [{ id: userId, label: 'Filière de test' }],
+      study_levels: [{ id: userId, label: 'Niveau de test' }],
+    });
+    if (path === '/me/student-identifiers') return send({ items: [] });
+    if (path === '/verification-requests/review-queue') {
+      expect(aal2).toBe(true);
+      return send({ items: decision ? [] : [sampleCase] });
+    }
+    if (path.endsWith('/decisions')) {
+      expect(aal2).toBe(true);
+      const body = request.postDataJSON();
+      expect(body.idempotency_key).toBeTruthy();
+      expect(body.finding_basis).toBe('Motif synthétique');
+      decision = body.finding;
+      return send({ ...sampleCase, status: decision, finding_basis: body.finding_basis });
+    }
+    if (path.endsWith('/withdrawals')) {
+      submitted = { ...submitted, status: 'withdrawn' };
+      return send(submitted);
+    }
+    if (path === '/verification-requests') {
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        expect(body.idempotency_key).toBeTruthy();
+        expect(sentKeys.has(body.idempotency_key)).toBe(false);
+        sentKeys.add(body.idempotency_key);
+        submitted = { ...sampleCase, ...body };
+        return send(submitted);
+      }
+      return send({ items: submitted ? [submitted] : [] });
+    }
+    return send({ error: { code: 'not_found' } }, 404);
+  });
+
+  return {
+    confirmationSent: () => confirmationSent, recoverySent: () => recoverySent,
+    refreshCount: () => refreshCount, passwordUpdated: () => passwordUpdated,
+    providerLogout: () => providerLogout, decision: () => decision,
+  };
+}
+
+async function login(page, email = studentEmail) {
+  await page.goto('/#/connexion');
+  await page.getByLabel('Adresse e-mail ESTIN').fill(email);
+  await page.getByLabel('Mot de passe').fill('SyntheticPassword-2026');
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+}
+
+test('signup rejects a lookalike domain and requires the confirmation callback', async ({ page }) => {
+  const mock = await mockIdentity(page);
+  await page.goto('/#/inscription');
+  await page.getByLabel('Adresse e-mail ESTIN').fill('student@estin.dz.invalid');
+  await page.getByLabel('Mot de passe').fill('SyntheticPassword-2026');
+  await page.getByRole('button', { name: 'Créer un compte' }).click();
+  await expect(page.getByRole('alert')).toContainText('@estin.dz');
+  expect(mock.confirmationSent()).toBe(false);
+  await page.getByLabel('Adresse e-mail ESTIN').fill(studentEmail);
+  await page.getByRole('button', { name: 'Créer un compte' }).click();
+  await expect(page.getByRole('status')).toContainText('lien de confirmation');
+  expect(mock.confirmationSent()).toBe(true);
+  await page.goto('/?auth=confirm&code=synthetic-one-time-code');
+  await expect(page).toHaveURL(/\/#\/verification-email$/);
+  await expect(page.getByRole('status')).toContainText('adresse e-mail institutionnelle est confirmée');
+});
+
+test('password recovery requires a PKCE callback and signs out after a reset', async ({ page }) => {
+  const mock = await mockIdentity(page);
+  await page.goto('/#/reinitialiser-mot-de-passe');
+  await expect(page.getByRole('alert')).toContainText('lien est invalide');
+  await page.getByRole('link', { name: 'Envoyer un lien de réinitialisation' }).click();
+  await page.getByLabel('Adresse e-mail ESTIN').fill(studentEmail);
+  await page.getByRole('button', { name: 'Envoyer un lien de réinitialisation' }).click();
+  await expect(page.getByRole('status')).toContainText('un lien de récupération');
+  expect(mock.recoverySent()).toBe(true);
+  await page.goto('/?auth=recovery&code=synthetic-one-time-code');
+  await expect(page).toHaveURL(/\/#\/reinitialiser-mot-de-passe$/);
+  await page.getByLabel('Nouveau mot de passe').fill('NewPassword-2026');
+  await page.getByRole('button', { name: 'Définir le nouveau mot de passe' }).click();
+  await expect(page.getByRole('status')).toContainText('Mot de passe mis à jour');
+  expect(mock.passwordUpdated()).toBe(true);
+  expect(mock.providerLogout()).toBe(true);
+  await page.goto('/?auth=recovery&code=synthetic-one-time-code');
+  await expect(page.getByRole('alert')).toContainText('lien est invalide');
+  await expect(page.getByLabel('Nouveau mot de passe')).toHaveCount(0);
+  await page.goto('/#/mot-de-passe-oublie');
+  await page.getByLabel('Adresse e-mail ESTIN').fill(secondEmail);
+  await page.getByRole('button', { name: 'Envoyer un lien de réinitialisation' }).click();
+  await expect(page.getByRole('status')).toContainText('un lien de récupération');
+});
+
+test('profile refresh, editing, session restoration, identifier submission and logout', async ({ page }) => {
+  const mock = await mockIdentity(page, { refresh: true });
+  await page.goto('/#/membre/profil');
+  await expect(page.getByRole('link', { name: 'Se connecter' })).toBeVisible();
+  await login(page);
+  await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Modifier le profil' }).click();
+  expect(mock.refreshCount()).toBe(1);
+  await page.getByLabel('Nom d’usage').fill('Profil synthétique');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('status')).toContainText('Profil enregistré');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Profil synthétique' })).toBeVisible();
+  await page.getByRole('button', { name: 'AR', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'ملفي الشخصي' })).toBeVisible();
+  await page.getByRole('button', { name: 'EN', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'My profile' })).toBeVisible();
+  await page.getByRole('button', { name: 'FR', exact: true }).click();
+  await page.getByRole('link', { name: 'Vérification étudiante' }).click();
+  await page.getByLabel('Matricule ESTIN').fill('00125');
+  await page.getByLabel('Décris les justificatifs').fill('Justificatif synthétique');
+  await page.getByLabel('Filière').selectOption(userId);
+  await page.getByRole('button', { name: 'Soumettre au bureau' }).click();
+  await expect(page.getByText('Demande transmise au bureau.')).toBeVisible();
+  await expect(page.getByText('00125')).toBeVisible();
+  await page.getByRole('button', { name: 'Retirer la demande' }).click();
+  await expect(page.getByText('Demande retirée.')).toBeVisible();
+  await page.getByLabel('Matricule ESTIN').fill('00125');
+  await page.getByLabel('Décris les justificatifs').fill('Justificatif synthétique');
+  await page.getByLabel('Filière').selectOption(userId);
+  await page.getByRole('button', { name: 'Soumettre au bureau' }).click();
+  await expect(page.getByText('Demande transmise au bureau.')).toBeVisible();
+  await page.goto('/#/membre/profil');
+  await page.getByRole('button', { name: 'Se déconnecter' }).click();
+  await expect(page.getByRole('link', { name: 'Se connecter' })).toBeVisible();
+  expect(mock.providerLogout()).toBe(true);
+});
+
+test('switching accounts in the same browser clears the previous profile', async ({ page }) => {
+  await mockIdentity(page);
+  await login(page);
+  await page.getByRole('button', { name: 'Modifier le profil' }).click();
+  await page.getByLabel('Nom d’usage').fill('Premier profil privé');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('heading', { name: 'Premier profil privé' })).toBeVisible();
+  await page.getByRole('button', { name: 'Se déconnecter' }).click();
+  await expect(page.getByRole('link', { name: 'Se connecter' })).toBeVisible();
+  await login(page, secondEmail);
+  await expect(page.getByRole('heading', { name: 'Deuxième profil' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Deuxième profil' })).toBeVisible();
+  await expect(page.getByText('Premier profil privé')).toHaveCount(0);
+});
+
+test('board review uses an enrolled MFA factor and records a decision', async ({ page }) => {
+  const mock = await mockIdentity(page, { board: true });
+  await login(page);
+  await page.getByRole('link', { name: 'Examen des vérifications étudiantes' }).click();
+  await page.getByLabel('Code d’authentification').fill('123456');
+  await page.getByRole('button', { name: 'Valider le code d’authentification' }).click();
+  await expect(page.getByRole('heading', { name: '00125' })).toBeVisible();
+  await page.getByLabel('Justification de la décision').fill('Motif synthétique');
+  await page.getByRole('button', { name: 'Refuser' }).click();
+  await expect(page.getByText('Décision enregistrée.')).toBeVisible();
+  expect(mock.decision()).toBe('rejected');
+});
+
+test('suspended account is kept outside protected routes', async ({ page }) => {
+  await mockIdentity(page, { availability: 'suspended' });
+  await login(page);
+  await expect(page.getByRole('alert')).toContainText('compte est suspendu');
+  await page.goto('/#/membre/profil');
+  await expect(page.getByRole('alert')).toContainText('compte est suspendu');
+  await expect(page.getByRole('heading', { name: 'Mon profil' })).toHaveCount(0);
+});

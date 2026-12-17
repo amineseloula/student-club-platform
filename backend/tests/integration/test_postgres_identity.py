@@ -1,59 +1,17 @@
 import asyncio
-import os
-import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from conftest import ISSUER, fixture_id
+from conftest import ISSUER, fixture_id, verified
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.core.config import Settings
 from app.core.errors import ApiError
-from app.db.database import Database, signed_context
+from app.db.database import signed_context
 from app.main import create_app
-from app.security.authentication import VerifiedIdentity
 
 pytestmark = pytest.mark.postgres
-
-
-@pytest.fixture
-async def target():
-    url = os.environ.get("LDC_TEST_DATABASE_URL")
-    key = os.environ.get("LDC_TEST_CONTEXT_KEY")
-    cluster = os.environ.get("LDC_TEST_CLUSTER")
-    if not url or not key or not cluster:
-        pytest.skip("Requires the guarded disposable socket-only PostgreSQL runner")
-    assert re.fullmatch(r"ldc-008-009-pg-[a-f0-9]{10}", cluster)
-    from sqlalchemy.engine import make_url
-
-    parsed = make_url(url)
-    assert parsed.username == "ldc_runtime_test" and parsed.database == "ldc_008_009_validation"
-    assert parsed.host is None and parsed.query == {"host": "/ldc-socket"}
-    settings = Settings(
-        database_url=url,
-        auth_enabled=True,
-        issuer=ISSUER,
-        publishable_key="sb_publishable_fixture",
-        context_key=key,
-        pool_size=1,
-    )
-    db = Database(settings)
-    try:
-        async with db.transaction() as conn:
-            true_target = (
-                await conn.execute(
-                    text("""
-                SELECT current_database(), current_setting('cluster_name'),
-                       inet_server_addr() IS NULL AND current_setting('listen_addresses') = ''
-            """)
-                )
-            ).one()
-            assert tuple(true_target) == ("ldc_008_009_validation", cluster, True)
-        yield settings, db
-    finally:
-        await db.close()
 
 
 async def test_signed_jwt_me_and_membership_dues(target, provider):
@@ -106,12 +64,6 @@ async def test_signed_jwt_me_and_membership_dues(target, provider):
         )
         assert response.json()["club_identity"] is False
         assert "person_id" not in response.json() and "email" not in response.json()
-
-
-def verified(n, aal="aal2"):
-    return VerifiedIdentity(
-        fixture_id(n), fixture_id(8000 + n), f"fixture{n}@estin.dz", aal, datetime.now(UTC)
-    )
 
 
 async def test_authoritative_roles_and_financial_independence(target):

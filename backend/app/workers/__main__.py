@@ -45,4 +45,4 @@ if __name__ == "__main__":
     parser.add_argument("--lease-seconds", type=int, default=30)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(name)s %(message)s")
-    asyncio.run(main(args.once, args.lease_seconds))
+    asyncio.run(main(args.once, args.lease_seconds), loop_factory=asyncio.SelectorEventLoop)
