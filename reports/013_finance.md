@@ -156,6 +156,21 @@ Other changes: new error codes in `service.py`; optional `distinct_payment_reaso
 
 Verification: 143 passed (139 existing + 4) on a fresh database and when upgrading populated 013 and 019 baselines (PostgreSQL 16.15, Unix socket, TCP disabled). With migration 021 replaced by an empty file, all 4 new tests fail. `ldc_app_runtime` still executes only `ldc_finance_api.command`; all new and replaced functions belong to `ldc_finance_owner`.
 
+### Step 2 · Callers, read scope, fee editions and holds (migration `20261220002200_finance_audit_callers_fees_holds.sql`)
+
+| Finding | Correction | Regression test (`test_audit_callers_fees_holds.py`) |
+| --- | --- | --- |
+| **E-A09** (HIGH) internal operations open to any caller | In `command`, `assess_obligation` and `coverage` now require the acting principal to be the person the source belongs to (the student's own registration or membership transaction), or a caller holding the new capability `finance.assess` (`assess`/`financial_obligation`). Assess still checks the source owner, and coverage still answers `denied` for a foreign source. Staff permissions do not grant these contracts. A keeps its narrower 020 entry points. | `test_assessment_and_coverage_need_the_owner_or_a_module_caller`: another student, the treasurer and the president are refused; the owner and the module caller get the same single debt |
+| **E-A17** (MEDIUM) club totals behind any finance grant | `ledger_totals` needs `finance.read`; `budgets` and `budget` need `finance.read` or `finance.budget`, in both FastAPI (`Reader`, new `PlanReader`) and SQL (`required` now accepts alternatives such as `finance.read|finance.budget`). | `test_club_totals_need_an_explicit_read_scope`: a clerk holding only `finance.record` cannot see totals or plans but keeps the clerk's own scope |
+| **E-A01** (HIGH) no fee administration | New `create_fee_edition`, `close_fee_edition` and `fee_editions` (permission `finance.fees`, `manage`/`fee_edition`), with routes `GET`/`POST /finance/fee-editions` and `POST /finance/fee-editions/{id}/closures`. An edition never starts in the past and never overlaps another edition of the same academic year (lock 1511 per year). An open edition is closed once, from now on (the only update allowed, on `effective_until`). Existing debts keep their edition and amount. | `test_fee_editions_are_dated_and_never_overlap`: overlap, past start and missing permission refused; rollover (close, then new edition); replays; an existing 100.00 debt unchanged |
+| **E-A02** (HIGH, finance part) event debts without a live hold | A new event debt needs B's unreleased seat hold for that registration, inside its payment window. The hold's frozen quote is the debt and must equal the caller's quote (`hold_required` 409, `conflict` 409). An expiry review requires an `expired_reservation_id`, and the seat must be this obligation's own registration, released with basis `expired`. This is checked **before** the replay, so another obligation can never obtain an existing case. | `test_event_debts_need_a_live_hold_with_its_frozen_quote`, `test_expiry_review_needs_its_own_released_seat` |
+
+Shared or cross-module changes in 022 (please confirm): column SELECT on `ldc_identity.academic_year` (id, designation, dates) and more columns of B's `ldc_event.seat_reservation` (allocated time, quote, payment due, release basis); an INSERT policy and a one-time-close UPDATE policy on `ldc_finance.annual_fee_edition`. B still owns the atomic hold, confirm and expiry transitions (shared transactional locking needs B's lock order).
+
+Test data: live holds for the held registrations; student 154's debt is now assessed in the fixture while its hold was live, before the release; a second event 3005 (price 1800) with no hold, an overdue hold and a 1500 frozen quote; a synthetic module caller (subject 2, `finance.assess`) and a verified clerk (student 157, `finance.record` only).
+
+Verification: 148 passed on a fresh database and when upgrading populated 013 and 019 baselines. With migration 022 replaced by an empty file, the 4 database-side tests fail; the read-scope test checks the FastAPI side.
+
 ## Decisions to confirm with the lead
 
 1. Migration versions `001500` and `001600` were taken as the next numbers after `001400`. Rename them if another module reserved them.

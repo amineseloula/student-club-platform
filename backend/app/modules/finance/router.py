@@ -19,6 +19,10 @@ from app.modules.finance.schemas import (
     ExpenseCreate,
     Export,
     ExportCreate,
+    FeeEdition,
+    FeeEditionClose,
+    FeeEditionCreate,
+    FeeEditionQuery,
     LedgerQuery,
     LedgerTotals,
     Movement,
@@ -47,6 +51,7 @@ from app.modules.finance.service import (
     ALLOCATE_PERMISSION,
     BUDGET_PERMISSION,
     EXPORT_PERMISSION,
+    FEES_PERMISSION,
     READ_PERMISSION,
     RECORD_PERMISSION,
     REFUND_EXECUTE_PERMISSION,
@@ -80,6 +85,19 @@ def requires(permission: tuple[str, str, str]):
     return check
 
 
+def requires_any(*permissions: tuple[str, str, str]):
+    """A dependency that needs MFA and at least one of these finance permissions (checked again in SQL)."""
+
+    def check(current: CurrentActor) -> Actor:
+        current.require_mfa()
+        held = {(grant.permission, grant.operation, grant.scope) for grant in current.facts.grants}
+        if not current.facts.student_verified or not held & set(permissions):
+            raise forbidden()
+        return current
+
+    return check
+
+
 def finance_staff(current: CurrentActor) -> Actor:
     """Any finance permission may read finance records. The SQL interface checks it again."""
     current.require_mfa()
@@ -102,6 +120,10 @@ Planner = Annotated[Actor, Depends(requires(BUDGET_PERMISSION))]
 Reader = Annotated[Actor, Depends(requires(READ_PERMISSION))]
 Exporter = Annotated[Actor, Depends(requires(EXPORT_PERMISSION))]
 Staff = Annotated[Actor, Depends(finance_staff)]
+# Audit E-A17: club-wide plans need finance.read or finance.budget; official totals need finance.read.
+PlanReader = Annotated[Actor, Depends(requires_any(READ_PERMISSION, BUDGET_PERMISSION))]
+FeeManager = Annotated[Actor, Depends(requires(FEES_PERMISSION))]
+FeeReader = Annotated[Actor, Depends(requires_any(FEES_PERMISSION, READ_PERMISSION))]
 
 
 def page_result(items: list, window: PageWindow, key: str = "assessed_at") -> dict:
@@ -243,7 +265,7 @@ async def correction(correction_id: UUID, service: Service, _actor: Staff):
 
 
 @router.get("/finance/ledger/totals", response_model=LedgerTotals)
-async def ledger_totals(query: Annotated[LedgerQuery, Query()], service: Service, _actor: Staff):
+async def ledger_totals(query: Annotated[LedgerQuery, Query()], service: Service, _actor: Reader):
     period = query.model_dump(mode="json", exclude_none=True)
     body = {"from": period.get("from_date"), "to": period.get("to_date")}
     return await service.command("ledger_totals", {key: value for key, value in body.items() if value})
@@ -263,7 +285,7 @@ async def create_category(body: CategoryCreate, service: Service, _actor: Planne
 
 
 @router.get("/finance/budgets", response_model=list[Budget])
-async def budgets(service: Service, _actor: Staff):
+async def budgets(service: Service, _actor: PlanReader):
     return await service.command("budgets")
 
 
@@ -273,7 +295,7 @@ async def create_budget(body: BudgetCreate, service: Service, _actor: Planner):
 
 
 @router.get("/finance/budgets/{budget_id}", response_model=Budget)
-async def budget(budget_id: UUID, service: Service, _actor: Staff):
+async def budget(budget_id: UUID, service: Service, _actor: PlanReader):
     return await service.command("budget", {"budget_id": str(budget_id)})
 
 
@@ -360,4 +382,24 @@ async def export_file(export_id: UUID, service: Service, _actor: Exporter):
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+# --- Audit E-A01: annual fee editions --------------------------------------------------------------
+
+
+@router.get("/finance/fee-editions", response_model=list[FeeEdition])
+async def fee_editions(query: Annotated[FeeEditionQuery, Query()], service: Service, _actor: FeeReader):
+    return await service.command("fee_editions", query.model_dump(mode="json", exclude_none=True))
+
+
+@router.post("/finance/fee-editions", response_model=FeeEdition)
+async def create_fee_edition(body: FeeEditionCreate, service: Service, _actor: FeeManager):
+    return await service.command("create_fee_edition", body.model_dump(mode="json", exclude_none=True))
+
+
+@router.post("/finance/fee-editions/{edition_id}/closures", response_model=FeeEdition)
+async def close_fee_edition(edition_id: UUID, body: FeeEditionClose, service: Service, _actor: FeeManager):
+    return await service.command(
+        "close_fee_edition", body.model_dump(mode="json") | {"fee_edition_id": str(edition_id)}
     )

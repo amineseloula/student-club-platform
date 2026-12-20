@@ -625,3 +625,43 @@ class Export(BaseModel):
     outcome: str
     requested_at: datetime
     produced_at: datetime | None
+
+
+# --- Audit E-A01: annual fee editions --------------------------------------------------------------
+
+
+class FeeEditionCreate(Command):
+    """A dated dues amount for one academic year. It starts now or later and overlaps no other edition."""
+
+    idempotency_key: UUID
+    academic_year_id: UUID
+    amount: Money
+    effective_from: AwareDatetime
+    effective_until: AwareDatetime | None = None
+    reason: Note
+
+    @model_validator(mode="after")
+    def ordered(self) -> "FeeEditionCreate":
+        if self.effective_until is not None and self.effective_until <= self.effective_from:
+            raise ValueError("The edition must end after it starts")
+        return self
+
+
+class FeeEditionClose(Command):
+    idempotency_key: UUID
+    effective_until: AwareDatetime
+    reason: Note
+
+
+class FeeEditionQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    academic_year_id: UUID | None = None
+
+
+class FeeEdition(BaseModel):
+    id: UUID
+    academic_year_id: UUID
+    amount: str
+    effective_from: datetime
+    effective_until: datetime | None
+    assessments: int
