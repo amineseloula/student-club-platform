@@ -8,13 +8,35 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.errors import ApiError, forbidden, unavailable
 from app.db.database import Database
-from app.modules.finance.schemas import Assessment, Coverage, CoverageQuery, Obligation
+from app.modules.finance.schemas import (
+    Assessment,
+    Coverage,
+    CoverageQuery,
+    Obligation,
+    RefundReview,
+    RefundReviewCreate,
+)
 from app.security.authentication import VerifiedIdentity
 from app.shared.operations import Operations
 
 RECORD_PERMISSION = ("finance.record", "record", "payment_receipt")
 ALLOCATE_PERMISSION = ("finance.allocate", "allocate", "payment_receipt")
 VERIFY_PERMISSION = ("finance.verify", "verify", "payment_receipt")
+WAIVE_PERMISSION = ("finance.waive", "propose", "waiver_proposal")
+VALIDATE_PERMISSION = ("finance.validate", "validate", "finance_decision")
+REFUND_REVIEW_PERMISSION = ("finance.refund_review", "review", "refund_review")
+REFUND_EXECUTE_PERMISSION = ("finance.refund_execute", "execute", "refund_execution")
+STAFF_PERMISSIONS = frozenset(
+    {
+        RECORD_PERMISSION,
+        ALLOCATE_PERMISSION,
+        VERIFY_PERMISSION,
+        WAIVE_PERMISSION,
+        VALIDATE_PERMISSION,
+        REFUND_REVIEW_PERMISSION,
+        REFUND_EXECUTE_PERMISSION,
+    }
+)
 
 COMMAND = text("""
     SELECT ldc_finance_api.command(CAST(:identity AS jsonb), :operation,
@@ -23,10 +45,13 @@ COMMAND = text("""
 
 ERRORS = {
     "not_found": (404, "The financial record could not be found."),
-    "conflict": (409, "The source or quoted amount has changed. Reload before trying again."),
+    "conflict": (409, "The record has changed or is not in the required state. Reload before trying again."),
     "different_student": (409, "A receipt can only pay obligations of the same student."),
     "receipt_exceeded": (409, "The allocations are larger than the unallocated part of the receipt."),
     "obligation_exceeded": (409, "An allocation is larger than the amount still due."),
+    "relief_exceeded": (409, "The relief is larger than the amount still due."),
+    "refund_exceeded": (409, "The amount is larger than what remains to review, authorize or return."),
+    "nothing_to_review": (409, "No received money remains to review for this obligation."),
     "invalid_input": (422, "The supplied information is invalid."),
 }
 
@@ -80,3 +105,11 @@ class FinanceService:
 
     async def obligations_of(self, person_id: UUID, window: dict) -> list[dict]:
         return await self.command("person_obligations", window | {"person_id": str(person_id)})
+
+    async def open_refund_review(self, request: RefundReviewCreate) -> RefundReview:
+        """For module B: in the same transaction that releases an expired or cancelled seat, open the one
+        refund review for the money received. Repeating it for the same reservation returns the same
+        review. It never pays anything: review, decision and payout stay separate human steps.
+        """
+        result = await self.command("open_refund_review", request.model_dump(mode="json"))
+        return RefundReview.model_validate(result)

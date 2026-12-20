@@ -1,6 +1,6 @@
 """Finance request and response shapes. Amounts travel as exact DZD strings, never floats."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.shared.values import dzd
+from app.shared.values import PageWindow, dzd
 
 
 def positive_dzd(value: str) -> str:
@@ -32,6 +32,9 @@ Money = Annotated[
 ]
 Reference = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]+$")
+]
+Note = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$")
 ]
 
 
@@ -161,3 +164,225 @@ class OwnObligation(BaseModel):
     approved_relief: str
     outstanding: str
     coverage_status: Literal["satisfied", "unsatisfied", "unavailable"]
+
+
+# --- E3: waivers (FR-FIN-010) ---------------------------------------------------------------------
+
+
+class WaiverProposalCreate(Command):
+    """The treasurer asks for partial or full relief of one debt, with a reason."""
+
+    idempotency_key: UUID
+    amount: Money
+    justification: Note
+
+
+class WaiverDecisionCreate(Command):
+    """An independent president approves or rejects one proposal."""
+
+    idempotency_key: UUID
+    decision: Literal["approved", "rejected"]
+    reason: Note | None = None
+
+    @model_validator(mode="after")
+    def rejection_has_reason(self) -> "WaiverDecisionCreate":
+        if self.decision == "rejected" and self.reason is None:
+            raise ValueError("A rejected waiver needs a reason")
+        return self
+
+
+class Waiver(BaseModel):
+    id: UUID
+    obligation_id: UUID
+    amount: str
+    justification: str
+    proposed_at: datetime
+    status: Literal["pending", "approved", "rejected"]
+    decided_at: datetime | None
+    reason: str | None
+
+
+# --- E3: refunds (FR-FIN-011/018) -----------------------------------------------------------------
+
+
+class ReviewedPortionRequest(Command):
+    allocation_id: UUID
+    amount: Money
+
+
+class RefundReviewCreate(Command):
+    """Opens one review. Module B passes the released reservation when a part-paid seat expires.
+
+    Without portions, every unreviewed DZD of the obligation's allocations is reviewed.
+    """
+
+    idempotency_key: UUID
+    obligation_id: UUID
+    cause: Literal["expiry", "cancellation", "late_payment", "other"]
+    basis: Note
+    expired_reservation_id: UUID | None = None
+    portions: list[ReviewedPortionRequest] | None = Field(default=None, min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def reservation_means_expiry(self) -> "RefundReviewCreate":
+        if self.expired_reservation_id is not None and self.cause != "expiry":
+            raise ValueError("Only an expiry review names a released reservation")
+        return self
+
+
+class ShareRequest(Command):
+    portion_id: UUID
+    amount: Money
+
+
+class RefundDecisionCreate(Command):
+    """The independent president authorizes amounts against reviewed portions, or declines."""
+
+    idempotency_key: UUID
+    decision: Literal["authorized", "declined"]
+    reason: Note
+    shares: list[ShareRequest] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def shares_match_decision(self) -> "RefundDecisionCreate":
+        if (self.decision == "authorized") != bool(self.shares):
+            raise ValueError("Only an authorization lists shares, and it needs at least one")
+        return self
+
+
+class RefundExecutionCreate(Command):
+    """A distinct treasury executor records money actually given back, possibly in parts."""
+
+    idempotency_key: UUID
+    shares: list[ShareRequest] = Field(min_length=1, max_length=50)
+    method: Literal["cash", "bank_transfer", "other_manual"]
+    payout_evidence: Note
+    returned_at: AwareDatetime
+
+
+class RefundPortion(BaseModel):
+    id: UUID
+    allocation_id: UUID
+    amount: str
+    verified: bool
+    authorized: str
+    returned: str
+
+
+class RefundExecution(BaseModel):
+    id: UUID
+    amount: str
+    returned_at: datetime
+    method: str
+    movement_id: UUID
+
+
+class RefundDecision(BaseModel):
+    id: UUID
+    decision: Literal["authorized", "declined"]
+    authorized_amount: str | None
+    reason: str
+    decided_at: datetime
+    executions: list[RefundExecution]
+
+
+class RefundReview(BaseModel):
+    id: UUID
+    obligation_id: UUID
+    cause: str
+    basis: str
+    expired_reservation_id: UUID | None
+    opened_at: datetime
+    amount_under_review: str
+    authorized: str
+    returned: str
+    status: Literal["under_review", "declined", "authorized", "partially_paid", "paid"]
+    portions: list[RefundPortion]
+    decisions: list[RefundDecision]
+
+
+class RefundReviewQuery(PageWindow):
+    obligation_id: UUID | None = None
+
+
+# --- E3: posting and corrections (FR-FIN-007/008/009) ---------------------------------------------
+
+
+class MovementCreate(Command):
+    """Submit one verified receipt as income for independent posting approval."""
+
+    idempotency_key: UUID
+    receipt_id: UUID
+    description: Note
+
+
+class PostingDecisionCreate(Command):
+    """The independent president approves or rejects exactly the version that was reviewed."""
+
+    idempotency_key: UUID
+    expected_version: int = Field(ge=1)
+    decision: Literal["approved", "rejected"]
+    basis: Note
+
+
+class Movement(BaseModel):
+    id: UUID
+    direction: Literal["income", "expense"]
+    nature: Literal["original", "refund", "reversal", "replacement"]
+    amount: str
+    description: str
+    effective_date: date
+    version: int
+    submitted_at: datetime | None
+    receipt_id: UUID | None
+    refund_execution_id: UUID | None
+    correction_id: UUID | None
+    status: Literal["submitted", "approved", "rejected"]
+    basis: str | None
+    decided_at: datetime | None
+    discrepancy: str | None
+    posting_id: UUID | None
+    posted_at: datetime | None
+    accounting_date: date | None
+
+
+class CorrectionCreate(Command):
+    """Reverse one posted effect, optionally replacing it with the corrected amount."""
+
+    idempotency_key: UUID
+    reason: Note
+    replacement_amount: Money | None = None
+
+
+class Correction(BaseModel):
+    id: UUID
+    original_posting_id: UUID
+    reason: str
+    opened_at: datetime
+    reversal: Movement
+    replacement: Movement | None
+
+
+class LedgerQuery(BaseModel):
+    """Accounting-date period [from_date, to_date). Either end may be open."""
+
+    model_config = ConfigDict(extra="forbid")
+    from_date: date | None = None
+    to_date: date | None = None
+
+    @model_validator(mode="after")
+    def ordered(self) -> "LedgerQuery":
+        if self.from_date and self.to_date and self.to_date <= self.from_date:
+            raise ValueError("The period end must be after its start")
+        return self
+
+
+class LedgerTotals(BaseModel):
+    """Official totals from approved ledger postings only (allocations never add income)."""
+
+    from_date: date | None = Field(validation_alias="from")
+    to_date: date | None = Field(validation_alias="to")
+    income: str
+    expense: str
+    net: str
+    postings: int

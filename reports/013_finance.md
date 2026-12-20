@@ -1,4 +1,4 @@
-# Task 013E.1–E.2 · Obligations, receipts, allocation, verification and coverage
+# Task 013E.1–E.3 · Obligations, receipts, verification, coverage, waivers, refunds and posting
 
 **ESTIN Leisure & Discovery Club** · **Module E · Finance and accounting** · Developer 03
 
@@ -6,7 +6,7 @@
 
 Deliver milestone E1 of the [finance brief](../docs/team/developer_03_finance.md): source-linked obligations, recorded receipts and same-student allocation, following the identity module's guarded-command pattern. Sources are FR-FIN-001, 002, 004 and 017, BR-FIN-001 and 002, and decisions D013, D019, D036 and D037 in the [decision register](../docs/decisions/decision_register.md). The finance tables already existed in migration `20261216000300`. This milestone adds no table and changes no existing row or column.
 
-E2 (below) adds treasury verification and the coverage contract for A and B. Waivers, refunds, posting, budgets and reports are later milestones (E3–E4). An allocation alone never counts as payment: only a verified allocation does.
+E2 (below) adds treasury verification and the coverage contract for A and B. E3 adds waivers, refund reviews, refund decisions and payouts, posting approval and corrections. Budgets, statements and exports are E4. An allocation alone never counts as payment: only a verified allocation does.
 
 ## Database and privileges
 
@@ -37,6 +37,25 @@ Migration `20261220001600_finance_verification_and_coverage.sql` adds:
 
 `FinanceService.coverage(CoverageQuery)` is the call for A and B, in the same transaction as their seat or membership decision. New route: `POST /finance/receipts/{receipt_id}/verifications` (`finance.verify` · `verify` · `payment_receipt`, AAL2).
 
+## E3 · Waivers, refunds and posting
+
+Migration `20261220001700_finance_relief_refunds_posting.sql` adds INSERT-only rights (with RLS policies) on `waiver_proposal`, `waiver_decision`, `refund_review`, `refund_reviewed_portion`, `refund_decision`, `refund_authorized_share`, `refund_execution`, `refund_execution_share`, `financial_movement`, `posting_decision`, `ledger_posting` and `financial_correction`. There is still no UPDATE or DELETE right: a status such as `paid` or `approved` is **derived** from later decision rows, never written over an earlier row. The columns `review_standing` (`open`), `financial_movement.review_standing` (`submitted`) and `correction_stage` (`submitted`) keep their insert-time value.
+
+| Operation | Rule enforced in SQL |
+| --- | --- |
+| `propose_waiver` (FR-FIN-010) | `finance.waive`. Exact positive amount and a justification. Relief + effective allocations + approved relief + other **pending** proposals ≤ assessed debt, else `relief_exceeded` 409. Nobody proposes relief of their own debt. |
+| `decide_waiver` | `finance.validate`. `approved` or `rejected` (reason required). One decision per proposal (409). The proposer and the debtor may not decide (D013). The cap is checked again on approval. Writes a `waiver.decided` outbox intent for C. Approved relief enters coverage through the existing E1/E2 rule; pending and rejected count zero. |
+| `open_refund_review` (FR-FIN-018/011) | `finance.refund_review`. Cause `expiry`, `cancellation`, `late_payment` or `other`, plus a basis. Without a list, it reviews every DZD of this obligation's effective allocations not already under review; an explicit list may only name this obligation's allocations. Money is never reviewed twice (`refund_exceeded` / `nothing_to_review`). With `expired_reservation_id` (B's released seat for the same registration), a repeat returns the same single review. Coverage of the obligation becomes `unavailable`; other obligations paid by the same receipt are untouched. Writes `refund_review.opened`. Each portion shows whether treasury has verified it. |
+| `decide_refund` | `finance.validate`. `authorized` with shares per reviewed portion, or `declined`. A reason is always required. Cumulative authorized shares per portion ≤ reviewed amount, so a later decision fits only what remains. The review opener (read from the shared audit trail) and the debtor may not decide. Writes `refund.decided`. |
+| `execute_refund` | `finance.refund_execute`. Shares, method, payout evidence and return time. Cumulative payouts per portion ≤ that decision's authorized share (a race gives one success and one 409). The authorizer and the debtor may not pay. Each payout creates a submitted `expense`/`refund` movement that still needs posting approval. Writes `refund.executed`. |
+| `submit_movement` (FR-FIN-005, receipts only) | `finance.record`. Only a receipt whose latest verification is `verified`. One live submission per receipt; a new version is allowed only after a rejection. The amount is the receipt amount, so allocations never add income (AT-FIN-008). |
+| `decide_posting` (FR-FIN-007/008) | `finance.validate`, with the reviewed `expected_version` (stale → 409). The approver may not be the originator, payer, recorder, verifier or refund beneficiary. Approval writes exactly one `ledger_posting` with the Algiers accounting date, and a `ledger.posted` intent. Rejection keeps verification and coverage and sets `discrepancy_disposition = open` (AT-FIN-007): no cancellation, refund or ledger credit. |
+| `open_correction` (FR-FIN-009) | `finance.record`. Links a full reversal of the original posting and an optional replacement amount, both keeping the original economic date. One live correction per posting. The replacement posts only after its reversal is approved. The original posting is never changed. |
+| `ledger_totals` | Official income, expense and net from approved postings only, by accounting-date period `[from, to)`. Reversals subtract. |
+| `waiver`, `refund_review`, `refund_reviews`, `movement`, `correction` | Staff views for any finance permission (AAL2). |
+
+New lock classes follow the same fixed order as E1/E2: 1505 per refund review, 1506 per movement, 1507 per original posting (receipt 1503 and obligation 1504 are still taken first where they apply). A new shared helper, `ldc_service.record_finance_event`, writes the reference-only outbox intents and refuses any other event name. `FinanceService.open_refund_review(RefundReviewCreate)` is the call for module B's expiry or cancellation transaction.
+
 ## API
 
 All routes are under `/api/v1` and use the shared error envelope. Staff routes require AAL2 and the permission in both FastAPI and SQL.
@@ -44,14 +63,25 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 | Method and route | Authority |
 | --- | --- |
 | `POST /finance/receipts` | `finance.record` · `record` · `payment_receipt` |
-| `GET /finance/receipts/{receipt_id}` | `finance.record` or `finance.allocate` |
+| `GET /finance/receipts/{receipt_id}` | Any finance permission |
 | `POST /finance/receipts/{receipt_id}/allocations` | `finance.allocate` · `allocate` · `payment_receipt` |
 | `POST /finance/receipts/{receipt_id}/verifications` | `finance.verify` · `verify` · `payment_receipt` |
-| `GET /finance/obligations/{obligation_id}` | `finance.record` or `finance.allocate` |
-| `GET /finance/people/{person_id}/obligations` | `finance.record` or `finance.allocate`, keyset pages |
+| `GET /finance/obligations/{obligation_id}` | Any finance permission |
+| `GET /finance/people/{person_id}/obligations` | Any finance permission, keyset pages |
 | `GET /me/financial-obligations` | Signed-in owner only, keyset pages |
+| `POST /finance/obligations/{obligation_id}/waiver-proposals` | `finance.waive` · `propose` · `waiver_proposal` |
+| `GET /finance/waiver-proposals/{proposal_id}` | Any finance permission |
+| `POST /finance/waiver-proposals/{proposal_id}/decisions` | `finance.validate` · `validate` · `finance_decision` |
+| `POST /finance/refund-reviews` | `finance.refund_review` · `review` · `refund_review` |
+| `GET /finance/refund-reviews` and `/finance/refund-reviews/{review_id}` | Any finance permission, keyset pages, optional `obligation_id` |
+| `POST /finance/refund-reviews/{review_id}/decisions` | `finance.validate` |
+| `POST /finance/refund-decisions/{decision_id}/executions` | `finance.refund_execute` · `execute` · `refund_execution` |
+| `POST /finance/movements` and `GET /finance/movements/{movement_id}` | `finance.record` (submit); any finance permission (read) |
+| `POST /finance/movements/{movement_id}/posting-decisions` | `finance.validate` |
+| `POST /finance/postings/{posting_id}/corrections` and `GET /finance/corrections/{correction_id}` | `finance.record` (open); any finance permission (read) |
+| `GET /finance/ledger/totals?from_date=&to_date=` | Any finance permission |
 
-`FinanceService.assess_obligation(Assessment)` is the A/B contract: `source_kind` (`annual_dues` or `event`), `source_id`, `person_id` and, for events, `quoted_amount`. Error codes: `not_found` 404, `conflict` 409, `different_student` 409, `receipt_exceeded` 409, `obligation_exceeded` 409, `invalid_input` 422, `operation_conflict` 409 for a reused key with a different payload.
+`FinanceService.assess_obligation(Assessment)` is the A/B contract: `source_kind` (`annual_dues` or `event`), `source_id`, `person_id` and, for events, `quoted_amount`. Error codes: `not_found` 404, `conflict` 409, `different_student` 409, `receipt_exceeded` 409, `obligation_exceeded` 409, `relief_exceeded` 409, `refund_exceeded` 409, `nothing_to_review` 409, `invalid_input` 422, `operation_conflict` 409 for a reused key with a different payload.
 
 ## Files
 
@@ -59,16 +89,19 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 | --- | --- |
 | `supabase/migrations/20261220001500_finance_obligations_and_receipts.sql` | Guarded E1 interface |
 | `supabase/migrations/20261220001600_finance_verification_and_coverage.sql` | E2 verification, coverage and a shared outbox helper |
+| `supabase/migrations/20261220001700_finance_relief_refunds_posting.sql` | E3 waivers, refunds, posting, corrections, ledger totals and a shared finance outbox helper |
 | `backend/app/modules/finance/{__init__,schemas,service,router}.py` | Routes, exact-DZD schemas and the A/B assessment service |
-| `backend/tests/modules/finance/{013e_finance_fixture.sql,test_obligations_and_receipts.py,test_verification_and_coverage.py}` | Synthetic finance students, terms, paid event registrations, and the E1 and E2 tests |
+| `backend/tests/modules/finance/{013e_finance_fixture.sql,test_obligations_and_receipts.py,test_verification_and_coverage.py,test_relief_refunds_posting.py}` | Synthetic finance students 151–156, terms, paid event registrations, one expired seat, E3 permissions, and the E1–E3 tests |
 | `backend/app/api/v1/routes.py` | **Shared:** one `include_router` line |
-| `backend/tests/run_isolated_postgres.py`, `run_native_postgres.py` | **Shared:** list migrations 015–016 and load the finance fixture |
+| `backend/tests/run_isolated_postgres.py`, `run_native_postgres.py` | **Shared:** list migrations 015–017 and load the finance fixture |
 
 ## Verification
 
-- **98 passed** (91 existing + 7 finance) on a fresh database and on a populated 13-migration baseline upgraded with migrations 014–016. The run used a Linux copy of the native runner on PostgreSQL 16.15 with TCP disabled and a Unix socket. **Not yet run:** the Windows Docker runner and PostgreSQL 17 (the Supabase version).
+- **102 passed** (91 existing + 11 finance) on a fresh database and on a populated 13-migration baseline upgraded with migrations 014–017. The finance suite also passed 6 repeated runs in a row (an ordering bug in an early E3 test draft was fixed). The run used a Linux copy of the native runner on PostgreSQL 16.15 with TCP disabled and a Unix socket. **Not yet run:** the Windows Docker runner and PostgreSQL 17 (the Supabase version).
 - `ruff check` and `ruff format --check` pass. `pytest -m "not postgres"`: 50 passed.
 - Covered: concurrent dues assessment creates one obligation (AT-FIN-001); event quote replay and changed-quote conflict (AT-FIN-002); a retried receipt is stored once, `1.001` is rejected, an unsolicited receipt stays unallocated, and allocation gives no coverage (AT-FIN-004); a 3100 split of 100 + 2000 leaves 1000, with excess, cross-student, duplicate and concurrent allocations rejected (AT-FIN-017); self-recording, missing permission, AAL1 and anonymous calls denied; students see only their own obligations. E2 (AT-FIN-003/006): allocated but unverified money gives no coverage; a stale reviewed list returns 409; a rejection needs a reason and covers nothing; a later verification satisfies 100 + 2000 exactly, with `assessed = verified + relief + remaining` and `/me` `dues_satisfied` becoming true without posting; a retry adds no version and one outbox intent; wrong-person coverage is `denied` without amounts; self-verification, missing permission and AAL1 are denied.
+- E3 covered: AT-FIN-010 (1500 verified on 2000; pending and rejected 500 waivers leave 500 due; approval satisfies without changing verified money; excess, duplicate decision, missing reason, self-approval, own-debt proposal, student and AAL1 denied; a full approved dues waiver makes `/me` `dues_satisfied` true). AT-FIN-018 (a 900 mixed receipt, 800 on the expired 2000 hold: repeated expiry gives one 800 review, the dues part stays satisfied, event coverage becomes `unavailable`, money cannot be reviewed twice). AT-FIN-011 (authorize 600 of 800, pay 400 then 200, reject 1 more; a later decision only within the remaining 200; two racing 150 payouts give one 200 and one 409; reviewer authorizing and authorizer paying are denied; nothing posts until approval, then expense rises by exactly 400). AT-FIN-007/008 (submit before verification and a duplicate submission conflict; rejection keeps verification and coverage, opens a discrepancy and adds nothing; the resubmitted version posts once and income rises by exactly 3000 for a receipt with a 2000 allocation; stale version, replay and self-approval handled). AT-FIN-009 (reversal + 2900 replacement; the replacement waits for the reversal; the original posting stays unchanged; net = 2900; yesterday's period excludes today's postings; the finance owner has no UPDATE/DELETE and the runtime no INSERT on ledger tables).
+- SQL checks as superuser: `ldc_app_runtime` can execute only `ldc_finance_api.command`, not the new helpers; `ldc_finance_owner` cannot insert audit rows directly; `record_finance_event` rejects unknown event names.
 
 ## Decisions to confirm with the lead
 
@@ -80,7 +113,15 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 6. E2 adds `ldc_service.record_payment_verification` (a shared schema) for the `payment.verified` outbox intent, modelled on the identity helper. The recorder may also verify, as in the existing fixture; only payer self-verification is denied. Confirm whether a separate verifier is required.
 7. A/B review of the coverage contract fields and of `unavailable` while refund reviews or corrections are open.
 8. The report filename follows the brief (`013_finance.md`). The team guide names `013E_finance_and_accounting.md`.
+9. E3 migration version `001700`.
+10. E3 permission names (synthetic fixture only): `finance.validate` is from FR-FIN-007; `finance.waive`, `finance.refund_review` and `finance.refund_execute` are proposed. In the fixture the president also holds `finance.waive`, `finance.record` and `finance.refund_execute`, only to prove self-approval is denied.
+11. Value sets chosen where the docs only name the idea: waiver `approved`/`rejected` (as in the existing fixture and `current_actor`); refund `authorized`/`declined`; posting `approved`/`rejected`; review causes `expiry`, `cancellation`, `late_payment`, `other`; movement `income`/`expense` and `original`/`refund`/`reversal`/`replacement` (data dictionary E12).
+12. Shared changes: a new `ldc_service.record_finance_event` helper; column SELECT on `ldc_shared.audit_event` (action, subject, actor; only `finance.%` rows) to find who opened a refund review, because `refund_review` has no opener column; column SELECT on B's `ldc_event.seat_reservation` (id, registration, released time).
+13. Independence rules: the posting approver must differ from the originator, payer, recorder, verifier and refund beneficiary, but the president may both authorize a refund and approve its posting (a club has one president). Confirm.
+14. B integration: `open_refund_review` currently needs `finance.refund_review`. B's expiry operation may need a dedicated authority (FR-FIN-018 says "E via authorized B expiry operation").
 
 ## Remaining for later milestones
 
-E2 reconciliation holds (E28/E29) and correction of allocations with independent redistribution (D037); receipt fund holds and returns in the available amount; Q41 rounding and Q50 unmatched returns remain gated; payment proof through D's media service.
+- E4: budgets, commitments and overruns (FR-FIN-012/013), statements, dashboard, PDF/Excel exports and the public summary (FR-FIN-014/015/016), and the finance frontend.
+- Not in E3: expense and non-receipt income submissions with proof through D's media service (FR-FIN-005); review deadlines, missing-evidence pauses and escalation (FR-FIN-018 needs the RE70 history relation or an approved standing change); receipt-only returns (E32–E34); refund-review closure that would make coverage available again; C notification delivery (only outbox intents are written).
+- From E1/E2: reconciliation holds (E28/E29) and allocation corrections with independent redistribution (D037); Q41 rounding and Q50 unmatched returns stay gated.
