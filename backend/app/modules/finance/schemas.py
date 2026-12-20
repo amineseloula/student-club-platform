@@ -49,6 +49,8 @@ class ReceiptCreate(Command):
     received_at: AwareDatetime
     method: Literal["cash", "bank_transfer", "other_manual"]
     reference: Reference
+    # Audit E-A03: a second cash or manual payment that looks identical needs a stated reason.
+    distinct_payment_reason: Note | None = None
 
 
 class AllocationPart(Command):
@@ -447,6 +449,8 @@ class RevisionCreate(Command):
     idempotency_key: UUID
     limit: Money
     reason: Note
+    # Audit E-A10: the revision count the editor saw; a newer revision makes this edit a conflict.
+    expected_revisions: int | None = Field(default=None, ge=1, le=999999)
 
 
 class LevelAmounts(BaseModel):

@@ -48,6 +48,7 @@ def migration_files():
         "20261220001800_finance_budgets_reports_exports.sql",
         "20261220001900_membership_lifecycle.sql",
         "20261220002000_membership_finance_integration.sql",
+        "20261220002100_finance_audit_money_safety.sql",
         "20261220003000_roles_permissions_governance.sql",
         "20261220003100_account_lifecycle_and_privacy.sql",
         "20261220003200_identity_cross_package_contracts.sql",

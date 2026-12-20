@@ -42,33 +42,33 @@ INSERT INTO ldc_identity.role_permission(role_designation,permission_designation
     ('treasurer','finance.export',now()-interval '1 day'),
     ('president','finance.read',now()-interval '1 day');
 
--- Finance-only students 151-156 (token subjects 51-56), so other suites keep their dues facts.
-INSERT INTO ldc_identity.person(person_id) SELECT pg_temp.fixture_id(150+n) FROM generate_series(1,6) n;
+-- Finance-only students 151-160 (token subjects 51-60), so other suites keep their dues facts.
+INSERT INTO ldc_identity.person(person_id) SELECT pg_temp.fixture_id(150+n) FROM generate_series(1,10) n;
 INSERT INTO ldc_identity.account_identity(account_identity_id,institutional_email,mailbox_confirmed_at,
     access_standing,person_id,provider_namespace,external_subject)
 SELECT pg_temp.fixture_id(250+n),'fixture'||(50+n)||'@estin.dz',now()-interval '30 days','active',
        pg_temp.fixture_id(150+n),'https://auth.fixture.invalid/auth/v1',pg_temp.fixture_id(50+n)::text
-FROM generate_series(1,6) n;
+FROM generate_series(1,10) n;
 INSERT INTO ldc_identity.student_identity(student_identity_id,person_id)
-SELECT pg_temp.fixture_id(350+n),pg_temp.fixture_id(150+n) FROM generate_series(1,6) n;
+SELECT pg_temp.fixture_id(350+n),pg_temp.fixture_id(150+n) FROM generate_series(1,10) n;
 
--- Approved annual terms for 151-156 in the synthetic year. Fee edition 905 charges 100.00 DZD.
+-- Approved annual terms for 151-160 in the synthetic year. Fee edition 905 charges 100.00 DZD.
 INSERT INTO ldc_identity.membership_identity(membership_identity_id,permanent_ldc_number,first_admitted_at,student_identity_id)
-SELECT pg_temp.fixture_id(1050+n),'FIN-'||n,now()-interval '10 days',pg_temp.fixture_id(350+n) FROM generate_series(1,6) n;
+SELECT pg_temp.fixture_id(1050+n),'FIN-'||n,now()-interval '10 days',pg_temp.fixture_id(350+n) FROM generate_series(1,10) n;
 INSERT INTO ldc_identity.membership_request(membership_request_id,request_kind,submitted_at,review_stage,
     review_policy_edition_id,student_identity_id,academic_year_id,program_edition_id,study_level_edition_id)
 SELECT pg_temp.fixture_id(1150+n),'initial',now()-interval '12 days','closed',pg_temp.fixture_id(900),
        pg_temp.fixture_id(350+n),pg_temp.fixture_id(904),pg_temp.fixture_id(902),pg_temp.fixture_id(903)
-FROM generate_series(1,6) n;
+FROM generate_series(1,10) n;
 INSERT INTO ldc_identity.membership_decision(membership_decision_id,outcome,decision_time,review_reason,
     membership_request_id,reviewer_actor_id)
 SELECT pg_temp.fixture_id(1250+n),'approved',now()-interval '10 days','synthetic',pg_temp.fixture_id(1150+n),
        pg_temp.fixture_id(404)
-FROM generate_series(1,6) n;
+FROM generate_series(1,10) n;
 INSERT INTO ldc_identity.annual_membership(annual_membership_id,effective_from,effective_until,
     membership_decision_id,membership_identity_id)
 SELECT pg_temp.fixture_id(1350+n),current_date-10,current_date+30,pg_temp.fixture_id(1250+n),pg_temp.fixture_id(1050+n)
-FROM generate_series(1,6) n;
+FROM generate_series(1,10) n;
 
 -- One paid event with a 2000.00 DZD quote: registrations for 151, 153-156, a cancelled one for 152.
 INSERT INTO ldc_event.event(event_id,publication_standing,published_at)
@@ -139,3 +139,21 @@ VALUES (pg_temp.fixture_id(3405),'2026-02-28 23:59:59 Africa/Algiers','2026-02-2
 -- E4: a second synthetic event, so one category can fund two events.
 INSERT INTO ldc_event.event(event_id,publication_standing,published_at)
 VALUES (pg_temp.fixture_id(3004),'published',now()-interval '5 days');
+
+-- Audit corrections: students 157-160 hold paid seats on event 3001 (fresh sources for the audit tests).
+INSERT INTO ldc_event.event_registration(event_registration_id,requested_at,registration_standing,eligibility_finding,
+    cancelled_at,event_id,admission_policy_id,event_schedule_id,student_identity_id)
+SELECT pg_temp.fixture_id(3100+n),now()-interval '1 day','held','eligible',NULL,pg_temp.fixture_id(3001),
+       pg_temp.fixture_id(3003),pg_temp.fixture_id(3002),pg_temp.fixture_id(350+n)
+FROM generate_series(7,10) n;
+-- A cleared proof that the tests withdraw on D's behalf (audit E-A07 recheck at posting).
+INSERT INTO ldc_content.media_asset(media_asset_id,purpose,media_kind,measured_size,classification,clearance,
+    approval_standing,submitted_at)
+VALUES (pg_temp.fixture_id(3303),'finance_proof','document',1024,'restricted','cleared','approved',now()-interval '1 day');
+GRANT USAGE ON SCHEMA ldc_content TO ldc_fixture_test;
+GRANT SELECT (media_asset_id), UPDATE (withdrawn_at) ON ldc_content.media_asset TO ldc_fixture_test;
+CREATE POLICY finance_fixture_media_read ON ldc_content.media_asset FOR SELECT TO ldc_fixture_test
+    USING (media_asset_id = '00000000-0000-4000-8000-000000003303');
+CREATE POLICY finance_fixture_media_withdraw ON ldc_content.media_asset FOR UPDATE TO ldc_fixture_test
+    USING (media_asset_id = '00000000-0000-4000-8000-000000003303')
+    WITH CHECK (media_asset_id = '00000000-0000-4000-8000-000000003303');

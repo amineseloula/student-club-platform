@@ -138,6 +138,24 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 - E4 SQL checks: the runtime cannot execute the new functions or insert budget rows; the finance owner cannot update or delete budget revisions or overrun decisions, and cannot change D's media rows.
 - Frontend: `eslint` passes on the changed files and `vite build` succeeds. The page was not opened against a running backend (that needs Supabase settings).
 
+## Audit corrections
+
+An independent audit of `main` at `97387ac` (PR 64 merged with Package A) found 17 issues, E-A01 to E-A17. Corrections use the reserved migration range 021–029 and never edit migrations 001–020. Each step lists the finding IDs it closes, and each correction has a regression test that fails without it.
+
+### Step 1 · Money safety (migration `20261220002100_finance_audit_money_safety.sql`)
+
+| Finding | Correction | Regression test (`test_audit_money_safety.py`) |
+| --- | --- | --- |
+| **E-A03** (HIGH) duplicate economic receipts | `record_receipt` takes a new lock 1510 on the normalized reference (case and spaces ignored), then refuses `duplicate_receipt` 409. A bank reference is unique among bank transfers. For cash and manual receipts, the same payer, amount, reference and Algiers day is a duplicate unless `distinct_payment_reason` is given; that reason is kept in the audit trail. A bank reference can never be declared distinct. Same-key retries still return the original receipt. | `test_duplicate_economic_receipts_are_refused`: spacing and case variants, a racing pair (one 200, one 409), a cash duplicate, a declared distinct slip, a different amount |
+| **E-A04** (HIGH) posting ignores later verification | New `posting_guard`, called by `decide_posting` before an approval under the receipt, movement and plan locks. Receipt income posts only if the latest verification is still the positive one that existed at submission and covers exactly the receipt's current allocations; otherwise `verification_changed` 409. Rejection stays possible, and a resubmission binds to the current review. | `test_posting_rechecks_current_verification`: an allocation added after review, a later rejection, and a later fresh review all block the old submission; the resubmitted version posts once |
+| **E-A06** (HIGH) refunds without reconciliation | `decide_refund` (authorization) and `execute_refund` lock the reviewed money's receipts (1503 before 1505, the same order as verification) and require every named portion to be verified by the latest treasury finding (`unreconciled_funds` 409). Opening a review and declining stay possible. | `test_refunds_need_reconciled_money`: unverified money cannot be authorized; after verification it can; a later rejection blocks the payout until money is verified again |
+| **E-A07** (HIGH, finance part) proof not rechecked | `posting_guard` rechecks every proof attached to the movement (or its receipt): still `finance_proof`, `cleared`, not withdrawn, deleted or purged; otherwise `proof_required` 422. D's own attachment and retrieval permissions stay with module D. | `test_budget_reductions_and_posting_rechecks`: proof withdrawn after submission blocks posting |
+| **E-A10** (HIGH) unsafe budget revision | `revise_budget` refuses a reduction below what is already reserved plus spent at that level (`budget_exceeded`), and accepts `expected_revisions` (the revision count the editor saw) to refuse edits made from an outdated view (`conflict`). `posting_guard` also re-evaluates every limit the expense touches with its current edition: already spent plus this expense may exceed a limit only under an approved overrun bound to that current edition. | Same test: reductions below reserved and below spent refused, a stale edit refused, a current edit accepted |
+
+Other changes: new error codes in `service.py`; optional `distinct_payment_reason` on receipts and `expected_revisions` on revisions (both sent only when given, so earlier retries replay unchanged); test receipts now carry distinct references, as distinct real payments do; the finance fixture adds students 157–160 with paid seats 3107–3110 and a withdrawable cleared proof 3303; the shared runner lists migration 021.
+
+Verification: 143 passed (139 existing + 4) on a fresh database and when upgrading populated 013 and 019 baselines (PostgreSQL 16.15, Unix socket, TCP disabled). With migration 021 replaced by an empty file, all 4 new tests fail. `ldc_app_runtime` still executes only `ldc_finance_api.command`; all new and replaced functions belong to `ldc_finance_owner`.
+
 ## Decisions to confirm with the lead
 
 1. Migration versions `001500` and `001600` were taken as the next numbers after `001400`. Rename them if another module reserved them.

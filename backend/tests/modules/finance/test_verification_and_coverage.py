@@ -103,7 +103,7 @@ async def test_verification_drives_coverage_without_posting(api, finance, catalo
         "amount": "2100.00",
         "received_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
         "method": "bank_transfer",
-        "reference": "synthetic-transfer",
+        "reference": f"synthetic-transfer-{uuid4().hex[:12]}",
     }
     paid = (await api("POST", "finance/receipts", TREASURER, json=body)).json()
     split = await api(

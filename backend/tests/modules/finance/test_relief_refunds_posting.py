@@ -107,7 +107,7 @@ async def paid_and_verified(api, person, amount, parts):
             "amount": amount,
             "received_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
             "method": "cash",
-            "reference": "synthetic-cash",
+            "reference": f"synthetic-cash-{uuid4().hex[:12]}",
         },
     )
     receipt_id = receipt.json()["id"]

@@ -61,6 +61,9 @@ ERRORS = {
     "budget_exceeded": (409, "This goes over a budget limit. An overrun needs a justification and approval."),
     "overrun_unapproved": (409, "Every budget overrun must be approved against the current limit first."),
     "proof_required": (422, "A cleared finance proof document is required."),
+    "duplicate_receipt": (409, "This payment is already recorded. A different cash payment needs a reason."),
+    "verification_changed": (409, "The payment verification changed since submission. Submit it again."),
+    "unreconciled_funds": (409, "Only money the treasury has verified can be refunded."),
     "invalid_input": (422, "The supplied information is invalid."),
 }
 

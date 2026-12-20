@@ -116,7 +116,7 @@ def page_result(items: list, window: PageWindow, key: str = "assessed_at") -> di
 
 @router.post("/finance/receipts", response_model=Receipt)
 async def record_receipt(body: ReceiptCreate, service: Service, _actor: Recorder):
-    return await service.command("record_receipt", body.model_dump(mode="json"))
+    return await service.command("record_receipt", body.model_dump(mode="json", exclude_none=True))
 
 
 @router.get("/finance/receipts/{receipt_id}", response_model=Receipt)
@@ -286,7 +286,9 @@ async def allocate_budget(parent_id: UUID, body: AllocationCreate, service: Serv
 
 @router.post("/finance/budget-levels/{level_id}/revisions", response_model=Budget)
 async def revise_budget(level_id: UUID, body: RevisionCreate, service: Service, _actor: Planner):
-    return await service.command("revise_budget", body.model_dump(mode="json") | {"level_id": str(level_id)})
+    return await service.command(
+        "revise_budget", body.model_dump(mode="json", exclude_none=True) | {"level_id": str(level_id)}
+    )
 
 
 # --- E4: expenses and overruns -------------------------------------------------------------------------
