@@ -80,6 +80,7 @@ def main():
         "20261220001500_finance_obligations_and_receipts.sql",
         "20261220001600_finance_verification_and_coverage.sql",
         "20261220001700_finance_relief_refunds_posting.sql",
+        "20261220001800_finance_budgets_reports_exports.sql",
     ]
 
     def psql(source, *options):

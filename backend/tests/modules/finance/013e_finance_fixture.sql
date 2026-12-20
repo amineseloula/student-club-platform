@@ -22,7 +22,10 @@ INSERT INTO ldc_identity.permission VALUES
     ('finance.waive','Synthetic waiver proposal','propose','waiver_proposal'),
     ('finance.validate','Synthetic presidential finance decision','validate','finance_decision'),
     ('finance.refund_review','Synthetic refund review','review','refund_review'),
-    ('finance.refund_execute','Synthetic refund payout','execute','refund_execution');
+    ('finance.refund_execute','Synthetic refund payout','execute','refund_execution'),
+    ('finance.budget','Synthetic budget management','manage','budget'),
+    ('finance.read','Synthetic finance reporting','read','finance_report'),
+    ('finance.export','Synthetic finance export','export','finance_report');
 INSERT INTO ldc_identity.role_permission(role_designation,permission_designation,effective_from) VALUES
     ('treasurer','finance.record',now()-interval '1 day'),
     ('treasurer','finance.allocate',now()-interval '1 day'),
@@ -33,7 +36,11 @@ INSERT INTO ldc_identity.role_permission(role_designation,permission_designation
     ('president','finance.validate',now()-interval '1 day'),
     ('president','finance.waive',now()-interval '1 day'),
     ('president','finance.record',now()-interval '1 day'),
-    ('president','finance.refund_execute',now()-interval '1 day');
+    ('president','finance.refund_execute',now()-interval '1 day'),
+    ('treasurer','finance.budget',now()-interval '1 day'),
+    ('treasurer','finance.read',now()-interval '1 day'),
+    ('treasurer','finance.export',now()-interval '1 day'),
+    ('president','finance.read',now()-interval '1 day');
 
 -- Finance-only students 151-156 (token subjects 51-56), so other suites keep their dues facts.
 INSERT INTO ldc_identity.person(person_id) SELECT pg_temp.fixture_id(150+n) FROM generate_series(1,6) n;
@@ -104,3 +111,31 @@ CREATE POLICY finance_fixture_receipt ON ldc_finance.payment_receipt FOR SELECT 
 CREATE POLICY finance_fixture_allocation ON ldc_finance.payment_allocation FOR SELECT TO ldc_fixture_test USING (true);
 CREATE POLICY finance_fixture_outbox ON ldc_ops.transactional_outbox FOR SELECT TO ldc_fixture_test
     USING (producer_module = 'finance');
+
+-- E4: one cleared finance proof and one quarantined upload, standing in for module D's media service.
+INSERT INTO ldc_content.media_asset(media_asset_id,purpose,media_kind,measured_size,classification,clearance,
+    approval_standing,submitted_at)
+VALUES (pg_temp.fixture_id(3301),'finance_proof','document',1024,'restricted','cleared','approved',now()-interval '1 day'),
+       (pg_temp.fixture_id(3302),'finance_proof','document',1024,'restricted','quarantined','pending',now()-interval '1 day');
+
+-- E4: two historical postings around the Algiers local start of March 2026 (AT-FIN-014). The second is
+-- posted exactly at 2026-03-01 00:00 local time with a February economic date: it belongs to March only.
+INSERT INTO ldc_finance.financial_movement(financial_movement_id,direction,nature,amount,description,effective_date,
+    review_standing,originator_actor_id,submitted_at,submission_version)
+VALUES (pg_temp.fixture_id(3401),'income','original',111,'=SUM(A1:A2) synthetic February income','2026-02-10','submitted',
+        pg_temp.fixture_id(401),'2026-02-20 10:00 Africa/Algiers',1),
+       (pg_temp.fixture_id(3402),'income','original',222,'Synthetic boundary income','2026-02-15','submitted',
+        pg_temp.fixture_id(401),'2026-02-25 10:00 Africa/Algiers',1);
+INSERT INTO ldc_finance.posting_decision(posting_decision_id,decision,decided_at,basis,financial_movement_id,
+    approver_actor_id)
+VALUES (pg_temp.fixture_id(3403),'approved','2026-02-28 23:59:59 Africa/Algiers','synthetic',pg_temp.fixture_id(3401),
+        pg_temp.fixture_id(404)),
+       (pg_temp.fixture_id(3404),'approved','2026-03-01 00:00:00 Africa/Algiers','synthetic',pg_temp.fixture_id(3402),
+        pg_temp.fixture_id(404));
+INSERT INTO ldc_finance.ledger_posting(ledger_posting_id,posted_at,accounting_date,posting_decision_id)
+VALUES (pg_temp.fixture_id(3405),'2026-02-28 23:59:59 Africa/Algiers','2026-02-28',pg_temp.fixture_id(3403)),
+       (pg_temp.fixture_id(3406),'2026-03-01 00:00:00 Africa/Algiers','2026-03-01',pg_temp.fixture_id(3404));
+
+-- E4: a second synthetic event, so one category can fund two events.
+INSERT INTO ldc_event.event(event_id,publication_standing,published_at)
+VALUES (pg_temp.fixture_id(3004),'published',now()-interval '5 days');

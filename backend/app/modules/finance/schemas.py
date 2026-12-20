@@ -386,3 +386,238 @@ class LedgerTotals(BaseModel):
     expense: str
     net: str
     postings: int
+
+
+# --- E4: budgets (FR-FIN-012) ----------------------------------------------------------------------
+
+Label = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=r"^[^\x00]+$")
+]
+
+
+class CategoryCreate(Command):
+    idempotency_key: UUID
+    label: Label
+    income_proof_required: bool
+
+
+class Category(BaseModel):
+    id: UUID
+    label: str
+    income_proof_required: bool
+    active_from: date | None
+    retired_on: date | None
+
+
+class BudgetCreate(Command):
+    """An annual plan with its first limit. Plans never overlap."""
+
+    idempotency_key: UUID
+    designation: Label
+    period_start: date
+    period_end: date
+    limit: Money
+    reason: Note
+
+    @model_validator(mode="after")
+    def ordered(self) -> "BudgetCreate":
+        if self.period_end <= self.period_start:
+            raise ValueError("The plan must end after it starts")
+        return self
+
+
+class AllocationCreate(Command):
+    """Under a plan, name a category; under a category allocation, name an event."""
+
+    idempotency_key: UUID
+    category_id: UUID | None = None
+    event_id: UUID | None = None
+    purpose: Note
+    limit: Money
+    reason: Note
+
+    @model_validator(mode="after")
+    def one_child(self) -> "AllocationCreate":
+        if (self.category_id is None) == (self.event_id is None):
+            raise ValueError("Give exactly one of category_id or event_id")
+        return self
+
+
+class RevisionCreate(Command):
+    idempotency_key: UUID
+    limit: Money
+    reason: Note
+
+
+class LevelAmounts(BaseModel):
+    """Allocated limit, limits handed to children, reserved, spent and still available (exact DZD)."""
+
+    limit: str
+    revisions: int
+    distributed: str
+    undistributed: str
+    committed: str
+    posted: str
+    available: str
+
+
+class EventBudget(LevelAmounts):
+    id: UUID
+    event_id: UUID
+    purpose: str
+
+
+class CategoryBudget(LevelAmounts):
+    id: UUID
+    category_id: UUID
+    label: str
+    purpose: str
+    events: list[EventBudget]
+
+
+class Budget(LevelAmounts):
+    id: UUID
+    designation: str
+    period_start: date
+    period_end: date
+    standing: str
+    categories: list[CategoryBudget]
+
+
+# --- E4: expenses and overruns (FR-FIN-005/013) ----------------------------------------------------
+
+
+class ExpenseShare(Command):
+    category_allocation_id: UUID
+    event_allocation_id: UUID | None = None
+    amount: Money
+
+
+class ExpenseCreate(Command):
+    """An expense split exactly across budget levels, with cleared proof from module D."""
+
+    idempotency_key: UUID
+    description: Note
+    amount: Money
+    effective_date: date
+    proof_asset_id: UUID
+    shares: list[ExpenseShare] = Field(min_length=1, max_length=20)
+    overrun_justification: Note | None = None
+
+    @model_validator(mode="after")
+    def balanced(self) -> "ExpenseCreate":
+        if sum(dzd(share.amount) for share in self.shares) != dzd(self.amount):
+            raise ValueError("The shares must add up to the expense amount exactly")
+        return self
+
+
+class OverrunDecisionCreate(Command):
+    idempotency_key: UUID
+    decision: Literal["approved", "rejected"]
+    basis: Note
+
+
+class ExpenseShareView(BaseModel):
+    id: UUID
+    category_allocation_id: UUID
+    event_allocation_id: UUID | None
+    amount: str
+
+
+class Overrun(BaseModel):
+    id: UUID
+    level_id: UUID
+    excess: str
+    justification: str
+    status: Literal["pending", "approved", "rejected"]
+    stale: bool
+
+
+class Expense(Movement):
+    proof_attached: bool
+    shares: list[ExpenseShareView]
+    overruns: list[Overrun]
+
+
+# --- E4: statements and exports (FR-FIN-014/015) ---------------------------------------------------
+
+
+class StatementCreate(Command):
+    """Monthly statements start on the 1st. Annual statements cover twelve months from from_date."""
+
+    idempotency_key: UUID
+    period_kind: Literal["monthly", "annual"]
+    from_date: date
+
+    @model_validator(mode="after")
+    def month_start(self) -> "StatementCreate":
+        if self.period_kind == "monthly" and self.from_date.day != 1:
+            raise ValueError("A monthly statement starts on the first day of a month")
+        return self
+
+
+class CountAmount(BaseModel):
+    count: int
+    amount: str
+
+
+class StatementLine(BaseModel):
+    posting_id: UUID
+    posted_at: datetime
+    accounting_date: date
+    effective_date: date
+    direction: str
+    nature: str
+    amount: str
+    description: str
+
+
+class BudgetUse(BaseModel):
+    category_allocation_id: UUID
+    event_allocation_id: UUID | None
+    label: str
+    posted: str
+
+
+class Statement(BaseModel):
+    id: UUID
+    period_kind: Literal["monthly", "annual"]
+    from_date: date
+    through_date: date
+    scope: str
+    as_of: datetime
+    issued_at: datetime
+    recognition_start: datetime
+    next_recognition_start: datetime
+    income: str
+    expense: str
+    net: str
+    postings: int
+    lines: list[StatementLine]
+    pending: CountAmount
+    rejected: CountAmount
+    approved_relief: str
+    verified_collections: str
+    budget_use: list[BudgetUse]
+
+
+class StatementSummary(BaseModel):
+    id: UUID
+    period_kind: str
+    from_date: date
+    through_date: date
+    issued_at: datetime
+
+
+class ExportCreate(Command):
+    idempotency_key: UUID
+    format: Literal["pdf", "xlsx"]
+
+
+class Export(BaseModel):
+    id: UUID
+    statement_id: UUID
+    format: Literal["pdf", "xlsx"]
+    outcome: str
+    requested_at: datetime
+    produced_at: datetime | None

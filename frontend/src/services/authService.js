@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { createIdentityApi, IdentityError } from './identityApi.js';
+import { createFinanceApi } from './financeApi.js';
 
 const INSTITUTIONAL_EMAIL = /^[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]{1,64}@estin\.dz$/i;
 const STORAGE_KEY = 'ldc-auth-session';
@@ -115,3 +116,4 @@ const supabase = url && key?.startsWith('sb_publishable_') ? createClient(url, k
 
 export const authService = createAuthService(supabase?.auth, globalThis.window);
 export const identityApi = createIdentityApi(supabase?.auth, (settings.VITE_IDENTITY_API_URL || '').replace(/\/$/, ''));
+export const financeApi = createFinanceApi(supabase?.auth, (settings.VITE_IDENTITY_API_URL || '').replace(/\/$/, ''));

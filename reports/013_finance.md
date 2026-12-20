@@ -1,4 +1,4 @@
-# Task 013E.1–E.3 · Obligations, receipts, verification, coverage, waivers, refunds and posting
+# Task 013E.1–E.4 · Obligations, receipts, verification, coverage, waivers, refunds, posting, budgets, statements and exports
 
 **ESTIN Leisure & Discovery Club** · **Module E · Finance and accounting** · Developer 03
 
@@ -6,7 +6,7 @@
 
 Deliver milestone E1 of the [finance brief](../docs/team/developer_03_finance.md): source-linked obligations, recorded receipts and same-student allocation, following the identity module's guarded-command pattern. Sources are FR-FIN-001, 002, 004 and 017, BR-FIN-001 and 002, and decisions D013, D019, D036 and D037 in the [decision register](../docs/decisions/decision_register.md). The finance tables already existed in migration `20261216000300`. This milestone adds no table and changes no existing row or column.
 
-E2 (below) adds treasury verification and the coverage contract for A and B. E3 adds waivers, refund reviews, refund decisions and payouts, posting approval and corrections. Budgets, statements and exports are E4. An allocation alone never counts as payment: only a verified allocation does.
+E2 (below) adds treasury verification and the coverage contract for A and B. E3 adds waivers, refund reviews, refund decisions and payouts, posting approval and corrections. E4 adds budgets, budgeted expenses with overruns, statements, PDF/XLSX exports and the read-only Budget page. An allocation alone never counts as payment: only a verified allocation does.
 
 ## Database and privileges
 
@@ -56,6 +56,27 @@ Migration `20261220001700_finance_relief_refunds_posting.sql` adds INSERT-only r
 
 New lock classes follow the same fixed order as E1/E2: 1505 per refund review, 1506 per movement, 1507 per original posting (receipt 1503 and obligation 1504 are still taken first where they apply). A new shared helper, `ldc_service.record_finance_event`, writes the reference-only outbox intents and refuses any other event name. `FinanceService.open_refund_review(RefundReviewCreate)` is the call for module B's expiry or cancellation transaction.
 
+## E4 · Budgets, statements and exports
+
+Migration `20261220001800_finance_budgets_reports_exports.sql` adds no table. It grants INSERT/SELECT on the existing budget, commitment, overrun, statement and export tables to `ldc_finance_owner`, adds guarded functions, and replaces `decide_posting`, `open_correction` and `command`. Spending states are derived, never edited: a share is **committed** while its movement has no posting decision, **posted** once `posting_budget_use` rows exist, and **released** after a rejection. Lock 1508 (one per plan) is always taken last and serializes every limit check in that plan; lock 1509 serializes creating categories and plans.
+
+| Operation | Rule enforced in SQL |
+| --- | --- |
+| `create_category`, `create_budget` (FR-FIN-012) | `finance.budget`. Unique category label. A plan has a designation, a period of at most 366 days that overlaps no other plan, a first limit and a reason. Each limit is a `budget_revision` edition. |
+| `allocate_budget` | Under a plan: one allocation per category. Under a category allocation: one per event. The same event may sit under several categories. Children never exceed their parent (`budget_exceeded` 409); a duplicate is a conflict. |
+| `revise_budget` | A new edition, never an edit. A level never drops below what it already handed to children, and its parent must still fit. Earlier splits stay. |
+| `submit_expense` (FR-FIN-005/013) | `finance.record`. Shares (1–20, distinct) must add up to the amount exactly; every share is in one plan covering the economic date; an event share names its own parent category allocation. Proof must be a D media asset with purpose `finance_proof`, clearance `cleared`, and not withdrawn, deleted or purged (`proof_required` 422). Each breached level (plan, category or event, counting committed and posted spend) gives `budget_exceeded` unless an overrun justification is given; then one `overrun_request` per breached level is stored with the level's current edition. Shares are reserved as commitments. |
+| `decide_overrun` | `finance.validate`. One decision, not by the requester. An approval becomes **stale** when that level is revised later. |
+| `decide_posting` (changed) | Approval is refused with `overrun_unapproved` 409 unless every overrun of the expense is approved and not stale. Approval converts the reservations into `posting_budget_use` once; an approved reversal subtracts the original's use. Rejection releases the reservations. |
+| `open_correction` (changed) | A budgeted expense is corrected by a reversal and a new expense submission, not by a replacement amount (`invalid_input`), so the new amount is checked against the budget again. |
+| `issue_statement`, `statement`, `statements` (FR-FIN-014) | `finance.read`. Monthly (from the 1st) or annual. The period is `[local midnight of from_date, local midnight after through_date)` in Africa/Algiers, and only postings approved before `as_of` are frozen into `statement_posting`. Official totals come from those postings; pending and rejected submissions, approved relief and verified collections are shown separately as operational measures. |
+| `request_export`, `export_file` (FR-FIN-015) | `finance.export`. A `report_export` row (`pdf` or `xlsx`). The file is rendered on demand from the frozen statement, and only for the requester, who must still hold `finance.export` at download time. |
+| `categories`, `budgets`, `budget`, `expense` | Staff views for any finance permission (AAL2). |
+
+Exports (`backend/app/modules/finance/exports.py`) use only the Python standard library, so no package was added. The XLSX writer stores every text as an inline string and never writes formula elements, and text starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading `'` (CSV/formula injection). The PDF is a plain A4 text report (Helvetica, 54 lines per page). Downloads send `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and an attachment filename.
+
+The board **Budget page** (`frontend/src/pages/board/Budget/BudgetPage.jsx`) now reads `GET /finance/budgets` and `GET /finance/ledger/totals` through a new `frontend/src/services/financeApi.js` instead of the mock. It shows the year's net result, this month's income and expenses, the current plan's available amount, and used/limit bars per event and per category. It stays read-only, and it shows a clear message when the account lacks a finance role or its second factor. The API has no posting list yet, so the "recent transactions" panel became "per category".
+
 ## API
 
 All routes are under `/api/v1` and use the shared error envelope. Staff routes require AAL2 and the permission in both FastAPI and SQL.
@@ -80,8 +101,15 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 | `POST /finance/movements/{movement_id}/posting-decisions` | `finance.validate` |
 | `POST /finance/postings/{posting_id}/corrections` and `GET /finance/corrections/{correction_id}` | `finance.record` (open); any finance permission (read) |
 | `GET /finance/ledger/totals?from_date=&to_date=` | Any finance permission |
+| `GET`, `POST /finance/categories` | Any finance permission (read); `finance.budget` · `manage` · `budget` (create) |
+| `GET`, `POST /finance/budgets` and `GET /finance/budgets/{budget_id}` | Any finance permission (read); `finance.budget` (create) |
+| `POST /finance/budget-levels/{parent_id}/allocations` and `/finance/budget-levels/{level_id}/revisions` | `finance.budget` |
+| `POST /finance/expenses` and `GET /finance/expenses/{movement_id}` | `finance.record` (submit); any finance permission (read) |
+| `POST /finance/overruns/{overrun_id}/decisions` | `finance.validate` |
+| `POST`, `GET /finance/statements` and `GET /finance/statements/{statement_id}` | `finance.read` · `read` · `finance_report` |
+| `POST /finance/statements/{statement_id}/exports` and `GET /finance/exports/{export_id}/file` | `finance.export` · `export` · `finance_report` (download: requester only) |
 
-`FinanceService.assess_obligation(Assessment)` is the A/B contract: `source_kind` (`annual_dues` or `event`), `source_id`, `person_id` and, for events, `quoted_amount`. Error codes: `not_found` 404, `conflict` 409, `different_student` 409, `receipt_exceeded` 409, `obligation_exceeded` 409, `relief_exceeded` 409, `refund_exceeded` 409, `nothing_to_review` 409, `invalid_input` 422, `operation_conflict` 409 for a reused key with a different payload.
+`FinanceService.assess_obligation(Assessment)` is the A/B contract: `source_kind` (`annual_dues` or `event`), `source_id`, `person_id` and, for events, `quoted_amount`. Error codes: `not_found` 404, `conflict` 409, `different_student` 409, `receipt_exceeded` 409, `obligation_exceeded` 409, `relief_exceeded` 409, `refund_exceeded` 409, `nothing_to_review` 409, `budget_exceeded` 409, `overrun_unapproved` 409, `proof_required` 422, `invalid_input` 422, `operation_conflict` 409 for a reused key with a different payload.
 
 ## Files
 
@@ -90,10 +118,13 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 | `supabase/migrations/20261220001500_finance_obligations_and_receipts.sql` | Guarded E1 interface |
 | `supabase/migrations/20261220001600_finance_verification_and_coverage.sql` | E2 verification, coverage and a shared outbox helper |
 | `supabase/migrations/20261220001700_finance_relief_refunds_posting.sql` | E3 waivers, refunds, posting, corrections, ledger totals and a shared finance outbox helper |
-| `backend/app/modules/finance/{__init__,schemas,service,router}.py` | Routes, exact-DZD schemas and the A/B assessment service |
-| `backend/tests/modules/finance/{013e_finance_fixture.sql,test_obligations_and_receipts.py,test_verification_and_coverage.py,test_relief_refunds_posting.py}` | Synthetic finance students 151–156, terms, paid event registrations, one expired seat, E3 permissions, and the E1–E3 tests |
+| `supabase/migrations/20261220001800_finance_budgets_reports_exports.sql` | E4 budgets, expenses, overruns, statements and exports; replaces `decide_posting`, `open_correction` and `command` |
+| `backend/app/modules/finance/{__init__,schemas,service,router,exports}.py` | Routes, exact-DZD schemas, the A/B assessment service and the standard-library PDF/XLSX writers |
+| `backend/tests/modules/finance/{013e_finance_fixture.sql,test_obligations_and_receipts.py,test_verification_and_coverage.py,test_relief_refunds_posting.py,test_budgets_reports_exports.py}` | Synthetic finance students 151–156, terms, paid event registrations, one expired seat, E3/E4 permissions, a second event, cleared and quarantined proof assets, two postings on the February/March boundary, and the E1–E4 tests |
 | `backend/app/api/v1/routes.py` | **Shared:** one `include_router` line |
-| `backend/tests/run_isolated_postgres.py`, `run_native_postgres.py` | **Shared:** list migrations 015–017 and load the finance fixture |
+| `backend/tests/run_isolated_postgres.py`, `run_native_postgres.py` | **Shared:** list migrations 015–018 and load the finance fixture |
+| `frontend/src/pages/board/Budget/BudgetPage.jsx`, `frontend/src/services/financeApi.js` | Budget page on real data; finance API client |
+| `frontend/src/services/authService.js` | **Shared:** one import and one `financeApi` export line |
 
 ## Verification
 
@@ -102,6 +133,10 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 - Covered: concurrent dues assessment creates one obligation (AT-FIN-001); event quote replay and changed-quote conflict (AT-FIN-002); a retried receipt is stored once, `1.001` is rejected, an unsolicited receipt stays unallocated, and allocation gives no coverage (AT-FIN-004); a 3100 split of 100 + 2000 leaves 1000, with excess, cross-student, duplicate and concurrent allocations rejected (AT-FIN-017); self-recording, missing permission, AAL1 and anonymous calls denied; students see only their own obligations. E2 (AT-FIN-003/006): allocated but unverified money gives no coverage; a stale reviewed list returns 409; a rejection needs a reason and covers nothing; a later verification satisfies 100 + 2000 exactly, with `assessed = verified + relief + remaining` and `/me` `dues_satisfied` becoming true without posting; a retry adds no version and one outbox intent; wrong-person coverage is `denied` without amounts; self-verification, missing permission and AAL1 are denied.
 - E3 covered: AT-FIN-010 (1500 verified on 2000; pending and rejected 500 waivers leave 500 due; approval satisfies without changing verified money; excess, duplicate decision, missing reason, self-approval, own-debt proposal, student and AAL1 denied; a full approved dues waiver makes `/me` `dues_satisfied` true). AT-FIN-018 (a 900 mixed receipt, 800 on the expired 2000 hold: repeated expiry gives one 800 review, the dues part stays satisfied, event coverage becomes `unavailable`, money cannot be reviewed twice). AT-FIN-011 (authorize 600 of 800, pay 400 then 200, reject 1 more; a later decision only within the remaining 200; two racing 150 payouts give one 200 and one 409; reviewer authorizing and authorizer paying are denied; nothing posts until approval, then expense rises by exactly 400). AT-FIN-007/008 (submit before verification and a duplicate submission conflict; rejection keeps verification and coverage, opens a discrepancy and adds nothing; the resubmitted version posts once and income rises by exactly 3000 for a receipt with a 2000 allocation; stale version, replay and self-approval handled). AT-FIN-009 (reversal + 2900 replacement; the replacement waits for the reversal; the original posting stays unchanged; net = 2900; yesterday's period excludes today's postings; the finance owner has no UPDATE/DELETE and the runtime no INSERT on ledger tables).
 - SQL checks as superuser: `ldc_app_runtime` can execute only `ldc_finance_api.command`, not the new helpers; `ldc_finance_owner` cannot insert audit rows directly; `record_finance_event` rejects unknown event names.
+
+- E4: **106 passed** (102 + 4 E4 tests) on a fresh database, four times in a row, and in upgrade mode. Covered: AT-FIN-012 (500,000 split 250k/150k/100k; 80k + 70k under the first category leaves 100k; the plan stays 500k; one event under two categories; a revision keeps the splits and cannot go below them; full plan, duplicate, child above parent, overlapping plan and missing rights refused). AT-FIN-013 (two racing 700 charges on a 1000 event allocation give one 200 and one `budget_exceeded`; rejection releases the reservation; a replayed approval consumes the spend once; an overrun needs approval by someone else, a revision makes the approval stale and blocks posting again; 12,000 split 9,000 + 3,000 posts once to each category; wrong parent, unbalanced shares, a date outside the plan and quarantined proof refused). AT-FIN-014 (a posting at 23:59:59 on 28 February belongs to February, one at 00:00 on 1 March to March; annual totals reconcile). AT-FIN-015 (PDF and XLSX show the same 111.00; formula-like text is a prefixed inline string with no formula element; the president without `finance.export` and a student get 403).
+- E4 SQL checks: the runtime cannot execute the new functions or insert budget rows; the finance owner cannot update or delete budget revisions or overrun decisions, and cannot change D's media rows.
+- Frontend: `eslint` passes on the changed files and `vite build` succeeds. The page was not opened against a running backend (that needs Supabase settings).
 
 ## Decisions to confirm with the lead
 
@@ -119,9 +154,16 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 12. Shared changes: a new `ldc_service.record_finance_event` helper; column SELECT on `ldc_shared.audit_event` (action, subject, actor; only `finance.%` rows) to find who opened a refund review, because `refund_review` has no opener column; column SELECT on B's `ldc_event.seat_reservation` (id, registration, released time).
 13. Independence rules: the posting approver must differ from the originator, payer, recorder, verifier and refund beneficiary, but the president may both authorize a refund and approve its posting (a club has one president). Confirm.
 14. B integration: `open_refund_review` currently needs `finance.refund_review`. B's expiry operation may need a dedicated authority (FR-FIN-018 says "E via authorized B expiry operation").
+15. E4 migration version `001800`.
+16. E4 permission names: `finance.read` and `finance.export` are from FR-FIN-014/015; `finance.budget` (`manage`/`budget`) is proposed.
+17. D's media values `purpose = 'finance_proof'` and `clearance = 'cleared'` are assumed; module D should confirm them. Shared change: column SELECT on `ldc_content.media_asset` (id, purpose, clearance, withdrawal and deletion times) and on `ldc_event.event(event_id)`.
+18. A plan is stored as `active` when created; there is no plan approval workflow yet.
+19. Exports are rendered on demand from the frozen statement; no file is stored (`artifact` stays empty), so a download can never show newer data than the statement.
+20. A budgeted expense is corrected by reversal plus a new submission (no replacement amount).
+21. Shared frontend change: `authService.js` exports `financeApi` beside `identityApi`, using the same API base URL setting.
 
 ## Remaining for later milestones
 
-- E4: budgets, commitments and overruns (FR-FIN-012/013), statements, dashboard, PDF/Excel exports and the public summary (FR-FIN-014/015/016), and the finance frontend.
+- Not in E4: the public summary (FR-FIN-016); income submissions other than receipts; a posting list endpoint for a "recent transactions" panel; screens for the treasurer to create plans, expenses and exports (the API exists); a plan approval workflow; export retention.
 - Not in E3: expense and non-receipt income submissions with proof through D's media service (FR-FIN-005); review deadlines, missing-evidence pauses and escalation (FR-FIN-018 needs the RE70 history relation or an approved standing change); receipt-only returns (E32–E34); refund-review closure that would make coverage available again; C notification delivery (only outbox intents are written).
 - From E1/E2: reconciliation holds (E28/E29) and allocation corrections with independent redistribution (D037); Q41 rounding and Q50 unmatched returns stay gated.

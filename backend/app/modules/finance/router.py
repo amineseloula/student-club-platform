@@ -1,19 +1,30 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.core.errors import forbidden
+from app.core.errors import forbidden, unavailable
 from app.dependencies.auth import AuthenticatedIdentity, CurrentActor, IdentityConnection
+from app.modules.finance.exports import render_pdf, render_xlsx
 from app.modules.finance.schemas import (
+    AllocationCreate,
     AllocationRequest,
+    Budget,
+    BudgetCreate,
+    Category,
+    CategoryCreate,
     Correction,
     CorrectionCreate,
+    Expense,
+    ExpenseCreate,
+    Export,
+    ExportCreate,
     LedgerQuery,
     LedgerTotals,
     Movement,
     MovementCreate,
     Obligation,
+    OverrunDecisionCreate,
     OwnObligation,
     PostingDecisionCreate,
     Receipt,
@@ -23,6 +34,10 @@ from app.modules.finance.schemas import (
     RefundReview,
     RefundReviewCreate,
     RefundReviewQuery,
+    RevisionCreate,
+    Statement,
+    StatementCreate,
+    StatementSummary,
     VerificationRequest,
     Waiver,
     WaiverDecisionCreate,
@@ -30,6 +45,9 @@ from app.modules.finance.schemas import (
 )
 from app.modules.finance.service import (
     ALLOCATE_PERMISSION,
+    BUDGET_PERMISSION,
+    EXPORT_PERMISSION,
+    READ_PERMISSION,
     RECORD_PERMISSION,
     REFUND_EXECUTE_PERMISSION,
     REFUND_REVIEW_PERMISSION,
@@ -80,6 +98,9 @@ Proposer = Annotated[Actor, Depends(requires(WAIVE_PERMISSION))]
 Validator = Annotated[Actor, Depends(requires(VALIDATE_PERMISSION))]
 Reviewer = Annotated[Actor, Depends(requires(REFUND_REVIEW_PERMISSION))]
 Executor = Annotated[Actor, Depends(requires(REFUND_EXECUTE_PERMISSION))]
+Planner = Annotated[Actor, Depends(requires(BUDGET_PERMISSION))]
+Reader = Annotated[Actor, Depends(requires(READ_PERMISSION))]
+Exporter = Annotated[Actor, Depends(requires(EXPORT_PERMISSION))]
 Staff = Annotated[Actor, Depends(finance_staff)]
 
 
@@ -226,3 +247,115 @@ async def ledger_totals(query: Annotated[LedgerQuery, Query()], service: Service
     period = query.model_dump(mode="json", exclude_none=True)
     body = {"from": period.get("from_date"), "to": period.get("to_date")}
     return await service.command("ledger_totals", {key: value for key, value in body.items() if value})
+
+
+# --- E4: categories, budgets and limits ----------------------------------------------------------------
+
+
+@router.get("/finance/categories", response_model=list[Category])
+async def categories(service: Service, _actor: Staff):
+    return await service.command("categories")
+
+
+@router.post("/finance/categories", response_model=Category)
+async def create_category(body: CategoryCreate, service: Service, _actor: Planner):
+    return await service.command("create_category", body.model_dump(mode="json"))
+
+
+@router.get("/finance/budgets", response_model=list[Budget])
+async def budgets(service: Service, _actor: Staff):
+    return await service.command("budgets")
+
+
+@router.post("/finance/budgets", response_model=Budget)
+async def create_budget(body: BudgetCreate, service: Service, _actor: Planner):
+    return await service.command("create_budget", body.model_dump(mode="json"))
+
+
+@router.get("/finance/budgets/{budget_id}", response_model=Budget)
+async def budget(budget_id: UUID, service: Service, _actor: Staff):
+    return await service.command("budget", {"budget_id": str(budget_id)})
+
+
+@router.post("/finance/budget-levels/{parent_id}/allocations", response_model=Budget)
+async def allocate_budget(parent_id: UUID, body: AllocationCreate, service: Service, _actor: Planner):
+    return await service.command(
+        "allocate_budget", body.model_dump(mode="json", exclude_none=True) | {"parent_id": str(parent_id)}
+    )
+
+
+@router.post("/finance/budget-levels/{level_id}/revisions", response_model=Budget)
+async def revise_budget(level_id: UUID, body: RevisionCreate, service: Service, _actor: Planner):
+    return await service.command("revise_budget", body.model_dump(mode="json") | {"level_id": str(level_id)})
+
+
+# --- E4: expenses and overruns -------------------------------------------------------------------------
+
+
+@router.post("/finance/expenses", response_model=Expense)
+async def submit_expense(body: ExpenseCreate, service: Service, _actor: Recorder):
+    return await service.command("submit_expense", body.model_dump(mode="json", exclude_none=True))
+
+
+@router.get("/finance/expenses/{movement_id}", response_model=Expense)
+async def expense(movement_id: UUID, service: Service, _actor: Staff):
+    return await service.command("expense", {"movement_id": str(movement_id)})
+
+
+@router.post("/finance/overruns/{overrun_id}/decisions", response_model=Expense)
+async def decide_overrun(overrun_id: UUID, body: OverrunDecisionCreate, service: Service, _actor: Validator):
+    return await service.command(
+        "decide_overrun", body.model_dump(mode="json") | {"overrun_id": str(overrun_id)}
+    )
+
+
+# --- E4: statements and exports ------------------------------------------------------------------------
+
+
+@router.post("/finance/statements", response_model=Statement)
+async def issue_statement(body: StatementCreate, service: Service, _actor: Reader):
+    return await service.command("issue_statement", body.model_dump(mode="json"))
+
+
+@router.get("/finance/statements", response_model=list[StatementSummary])
+async def statements(service: Service, _actor: Reader):
+    return await service.command("statements")
+
+
+@router.get("/finance/statements/{statement_id}", response_model=Statement)
+async def statement(statement_id: UUID, service: Service, _actor: Reader):
+    return await service.command("statement", {"statement_id": str(statement_id)})
+
+
+@router.post("/finance/statements/{statement_id}/exports", response_model=Export)
+async def request_export(statement_id: UUID, body: ExportCreate, service: Service, _actor: Exporter):
+    return await service.command(
+        "request_export", body.model_dump(mode="json") | {"statement_id": str(statement_id)}
+    )
+
+
+EXPORT_TYPES = {
+    "pdf": ("application/pdf", render_pdf),
+    "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", render_xlsx),
+}
+
+
+@router.get("/finance/exports/{export_id}/file", response_class=Response)
+async def export_file(export_id: UUID, service: Service, _actor: Exporter):
+    """Access is checked again at every download; a user who lost finance.export gets nothing."""
+    result = await service.command("export_file", {"export_id": str(export_id)})
+    media_type, render = EXPORT_TYPES[result["export"]["format"]]
+    try:
+        content = render(result["statement"])
+    except (KeyError, ValueError, ArithmeticError) as error:
+        raise unavailable() from error
+    name = f"ldc-statement-{result['statement']['from_date']}.{result['export']['format']}"
+    return Response(
+        content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

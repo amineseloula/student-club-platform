@@ -26,6 +26,9 @@ WAIVE_PERMISSION = ("finance.waive", "propose", "waiver_proposal")
 VALIDATE_PERMISSION = ("finance.validate", "validate", "finance_decision")
 REFUND_REVIEW_PERMISSION = ("finance.refund_review", "review", "refund_review")
 REFUND_EXECUTE_PERMISSION = ("finance.refund_execute", "execute", "refund_execution")
+BUDGET_PERMISSION = ("finance.budget", "manage", "budget")
+READ_PERMISSION = ("finance.read", "read", "finance_report")
+EXPORT_PERMISSION = ("finance.export", "export", "finance_report")
 STAFF_PERMISSIONS = frozenset(
     {
         RECORD_PERMISSION,
@@ -35,6 +38,9 @@ STAFF_PERMISSIONS = frozenset(
         VALIDATE_PERMISSION,
         REFUND_REVIEW_PERMISSION,
         REFUND_EXECUTE_PERMISSION,
+        BUDGET_PERMISSION,
+        READ_PERMISSION,
+        EXPORT_PERMISSION,
     }
 )
 
@@ -52,6 +58,9 @@ ERRORS = {
     "relief_exceeded": (409, "The relief is larger than the amount still due."),
     "refund_exceeded": (409, "The amount is larger than what remains to review, authorize or return."),
     "nothing_to_review": (409, "No received money remains to review for this obligation."),
+    "budget_exceeded": (409, "This goes over a budget limit. An overrun needs a justification and approval."),
+    "overrun_unapproved": (409, "Every budget overrun must be approved against the current limit first."),
+    "proof_required": (422, "A cleared finance proof document is required."),
     "invalid_input": (422, "The supplied information is invalid."),
 }
 
