@@ -5,8 +5,20 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.errors import forbidden
 from app.dependencies.auth import AuthenticatedIdentity, CurrentActor, IdentityConnection
-from app.modules.finance.schemas import AllocationRequest, Obligation, OwnObligation, Receipt, ReceiptCreate
-from app.modules.finance.service import ALLOCATE_PERMISSION, RECORD_PERMISSION, FinanceService
+from app.modules.finance.schemas import (
+    AllocationRequest,
+    Obligation,
+    OwnObligation,
+    Receipt,
+    ReceiptCreate,
+    VerificationRequest,
+)
+from app.modules.finance.service import (
+    ALLOCATE_PERMISSION,
+    RECORD_PERMISSION,
+    VERIFY_PERMISSION,
+    FinanceService,
+)
 from app.security.authorization import Actor
 from app.shared.values import Page, PageWindow
 
@@ -31,11 +43,21 @@ def allocator(current: CurrentActor) -> Actor:
     return current
 
 
+def verifier(current: CurrentActor) -> Actor:
+    current.require_mfa()
+    current.require_permission(*VERIFY_PERMISSION)
+    return current
+
+
 def finance_staff(current: CurrentActor) -> Actor:
-    """Either E1 permission may read receipts and obligations. The SQL interface checks it again."""
+    """Any finance permission may read receipts and obligations. The SQL interface checks it again."""
     current.require_mfa()
     held = {(grant.permission, grant.operation, grant.scope) for grant in current.facts.grants}
-    if not current.facts.student_verified or not held & {RECORD_PERMISSION, ALLOCATE_PERMISSION}:
+    if not current.facts.student_verified or not held & {
+        RECORD_PERMISSION,
+        ALLOCATE_PERMISSION,
+        VERIFY_PERMISSION,
+    }:
         raise forbidden()
     return current
 
@@ -44,6 +66,7 @@ Service = Annotated[FinanceService, Depends(finance_service)]
 Window = Annotated[PageWindow, Query()]
 Recorder = Annotated[Actor, Depends(recorder)]
 Allocator = Annotated[Actor, Depends(allocator)]
+Verifier = Annotated[Actor, Depends(verifier)]
 Staff = Annotated[Actor, Depends(finance_staff)]
 
 
@@ -68,6 +91,13 @@ async def receipt(receipt_id: UUID, service: Service, _actor: Staff):
 async def allocate_receipt(receipt_id: UUID, body: AllocationRequest, service: Service, _actor: Allocator):
     return await service.command(
         "allocate_receipt", body.model_dump(mode="json") | {"receipt_id": str(receipt_id)}
+    )
+
+
+@router.post("/finance/receipts/{receipt_id}/verifications", response_model=Receipt)
+async def verify_receipt(receipt_id: UUID, body: VerificationRequest, service: Service, _actor: Verifier):
+    return await service.command(
+        "verify_receipt", body.model_dump(mode="json") | {"receipt_id": str(receipt_id)}
     )
 
 

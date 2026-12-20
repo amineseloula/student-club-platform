@@ -78,6 +78,7 @@ def main():
         "20261216001300_shared_service_interfaces.sql",
         "20261217001400_account_and_student_verification.sql",
         "20261220001500_finance_obligations_and_receipts.sql",
+        "20261220001600_finance_verification_and_coverage.sql",
     ]
 
     def psql(source, *options):

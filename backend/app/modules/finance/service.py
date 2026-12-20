@@ -8,12 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.errors import ApiError, forbidden, unavailable
 from app.db.database import Database
-from app.modules.finance.schemas import Assessment, Obligation
+from app.modules.finance.schemas import Assessment, Coverage, CoverageQuery, Obligation
 from app.security.authentication import VerifiedIdentity
 from app.shared.operations import Operations
 
 RECORD_PERMISSION = ("finance.record", "record", "payment_receipt")
 ALLOCATE_PERMISSION = ("finance.allocate", "allocate", "payment_receipt")
+VERIFY_PERMISSION = ("finance.verify", "verify", "payment_receipt")
 
 COMMAND = text("""
     SELECT ldc_finance_api.command(CAST(:identity AS jsonb), :operation,
@@ -69,6 +70,13 @@ class FinanceService:
         """
         result = await self.command("assess_obligation", request.model_dump(mode="json"))
         return Obligation.model_validate(result)
+
+    async def coverage(self, query: CoverageQuery) -> Coverage:
+        """For modules A and B: is this source's debt paid, as of now? Use it in the same transaction
+        as the seat or membership decision. Only treasury-verified money and approved relief count;
+        posting approval is not needed. A and B still make their own eligibility decision.
+        """
+        return Coverage.model_validate(await self.command("coverage", query.model_dump(mode="json")))
 
     async def obligations_of(self, person_id: UUID, window: dict) -> list[dict]:
         return await self.command("person_obligations", window | {"person_id": str(person_id)})

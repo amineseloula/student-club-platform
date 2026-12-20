@@ -1,10 +1,19 @@
 """Finance request and response shapes. Amounts travel as exact DZD strings, never floats."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.shared.values import dzd
 
@@ -58,6 +67,51 @@ class Assessment(Command):
     quoted_amount: Money | None = None
 
 
+class VerificationRequest(Command):
+    """The treasurer's finding on one receipt and the exact allocations that were checked."""
+
+    idempotency_key: UUID
+    finding: Literal["verified", "rejected"]
+    evidence_assessment: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$")
+    ]
+    discrepancy_reason: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$"),
+        ]
+        | None
+    ) = None
+    allocation_ids: list[UUID] = Field(max_length=50)
+
+    @model_validator(mode="after")
+    def rejection_has_reason(self) -> "VerificationRequest":
+        if self.finding == "rejected" and self.discrepancy_reason is None:
+            raise ValueError("A rejected verification needs a discrepancy reason")
+        return self
+
+
+class CoverageQuery(Command):
+    """Sent by module A or B: which source, and the person they resolved as its owner."""
+
+    source_kind: Literal["annual_dues", "event"]
+    source_id: UUID
+    person_id: UUID
+
+
+class Coverage(BaseModel):
+    """E -> A/B contract. 'denied' and 'unavailable' carry no amounts."""
+
+    status: Literal["satisfied", "unsatisfied", "denied", "unavailable"]
+    obligation_id: UUID | None = None
+    source_version: int | None = None
+    as_of: datetime | None = None
+    assessed: Decimal | None = None
+    verified: Decimal | None = None
+    approved_relief: Decimal | None = None
+    remaining: Decimal | None = None
+
+
 class Allocation(BaseModel):
     id: UUID
     obligation_id: UUID
@@ -88,8 +142,10 @@ class Obligation(BaseModel):
     assessed: str
     assessed_at: datetime
     allocated: str
+    verified: str | None
     approved_relief: str
     outstanding: str
+    coverage_status: Literal["satisfied", "unsatisfied", "unavailable"]
 
 
 class OwnObligation(BaseModel):
@@ -101,5 +157,7 @@ class OwnObligation(BaseModel):
     assessed: str
     assessed_at: datetime
     allocated: str
+    verified: str | None
     approved_relief: str
     outstanding: str
+    coverage_status: Literal["satisfied", "unsatisfied", "unavailable"]
