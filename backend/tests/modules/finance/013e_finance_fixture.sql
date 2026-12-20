@@ -225,3 +225,13 @@ VALUES (pg_temp.fixture_id(757),'verified',now()-interval '28 days','synthetic',
         pg_temp.fixture_id(408));
 INSERT INTO ldc_identity.verification_assignment(verification_request_id,academic_identifier_assignment_id)
 VALUES (pg_temp.fixture_id(657),pg_temp.fixture_id(557));
+
+-- Audit E-A08: the test plays module B and releases student 160's seat at expiry after payment started.
+GRANT USAGE ON SCHEMA ldc_event TO ldc_fixture_test;
+GRANT SELECT (seat_reservation_id), UPDATE (released_at, release_basis) ON ldc_event.seat_reservation
+    TO ldc_fixture_test;
+CREATE POLICY finance_fixture_seat_read ON ldc_event.seat_reservation FOR SELECT TO ldc_fixture_test
+    USING (seat_reservation_id = '00000000-0000-4000-8000-000000003220');
+CREATE POLICY finance_fixture_seat_expire ON ldc_event.seat_reservation FOR UPDATE TO ldc_fixture_test
+    USING (seat_reservation_id = '00000000-0000-4000-8000-000000003220')
+    WITH CHECK (seat_reservation_id = '00000000-0000-4000-8000-000000003220');

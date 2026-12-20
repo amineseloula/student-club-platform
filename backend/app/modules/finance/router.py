@@ -7,6 +7,7 @@ from app.core.errors import forbidden, unavailable
 from app.dependencies.auth import AuthenticatedIdentity, CurrentActor, IdentityConnection
 from app.modules.finance.exports import render_pdf, render_xlsx
 from app.modules.finance.schemas import (
+    AllocationCorrection,
     AllocationCreate,
     AllocationRequest,
     Budget,
@@ -23,6 +24,7 @@ from app.modules.finance.schemas import (
     FeeEditionClose,
     FeeEditionCreate,
     FeeEditionQuery,
+    HoldRelease,
     LedgerQuery,
     LedgerTotals,
     Movement,
@@ -33,6 +35,9 @@ from app.modules.finance.schemas import (
     PostingDecisionCreate,
     Receipt,
     ReceiptCreate,
+    Reconciliation,
+    ReconciliationCreate,
+    RedistributionAuthorization,
     RefundDecisionCreate,
     RefundExecutionCreate,
     RefundReview,
@@ -124,6 +129,9 @@ Staff = Annotated[Actor, Depends(finance_staff)]
 PlanReader = Annotated[Actor, Depends(requires_any(READ_PERMISSION, BUDGET_PERMISSION))]
 FeeManager = Annotated[Actor, Depends(requires(FEES_PERMISSION))]
 FeeReader = Annotated[Actor, Depends(requires_any(FEES_PERMISSION, READ_PERMISSION))]
+ReconciliationReader = Annotated[
+    Actor, Depends(requires_any(VERIFY_PERMISSION, ALLOCATE_PERMISSION, VALIDATE_PERMISSION, READ_PERMISSION))
+]
 
 
 def page_result(items: list, window: PageWindow, key: str = "assessed_at") -> dict:
@@ -402,4 +410,46 @@ async def create_fee_edition(body: FeeEditionCreate, service: Service, _actor: F
 async def close_fee_edition(edition_id: UUID, body: FeeEditionClose, service: Service, _actor: FeeManager):
     return await service.command(
         "close_fee_edition", body.model_dump(mode="json") | {"fee_edition_id": str(edition_id)}
+    )
+
+
+# --- Audit E-A05: treasury reconciliation, held funds and allocation corrections -----------------------
+
+
+@router.post("/finance/receipts/{receipt_id}/reconciliations", response_model=Reconciliation)
+async def reconcile_receipt(receipt_id: UUID, body: ReconciliationCreate, service: Service, _actor: Verifier):
+    return await service.command(
+        "reconcile_receipt", body.model_dump(mode="json", exclude_none=True) | {"receipt_id": str(receipt_id)}
+    )
+
+
+@router.get("/finance/reconciliations/{reconciliation_id}", response_model=Reconciliation)
+async def reconciliation(reconciliation_id: UUID, service: Service, _actor: ReconciliationReader):
+    return await service.command("reconciliation", {"reconciliation_id": str(reconciliation_id)})
+
+
+@router.post("/finance/reconciliations/{reconciliation_id}/authorizations", response_model=Reconciliation)
+async def authorize_redistribution(
+    reconciliation_id: UUID, body: RedistributionAuthorization, service: Service, _actor: Validator
+):
+    return await service.command(
+        "authorize_redistribution",
+        body.model_dump(mode="json") | {"reconciliation_id": str(reconciliation_id)},
+    )
+
+
+@router.post("/finance/fund-holds/{hold_id}/releases", response_model=Reconciliation)
+async def release_fund_hold(hold_id: UUID, body: HoldRelease, service: Service, _actor: Verifier):
+    return await service.command(
+        "release_fund_hold", body.model_dump(mode="json") | {"hold_id": str(hold_id)}
+    )
+
+
+@router.post("/finance/allocations/{allocation_id}/corrections", response_model=Receipt)
+async def correct_allocation(
+    allocation_id: UUID, body: AllocationCorrection, service: Service, _actor: Allocator
+):
+    return await service.command(
+        "correct_allocation",
+        body.model_dump(mode="json", exclude_none=True) | {"allocation_id": str(allocation_id)},
     )

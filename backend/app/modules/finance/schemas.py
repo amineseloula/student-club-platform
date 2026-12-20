@@ -115,6 +115,8 @@ class Coverage(BaseModel):
     verified: Decimal | None = None
     approved_relief: Decimal | None = None
     remaining: Decimal | None = None
+    # Audit E-A05/E-A08: money paid back by a refund no longer counts towards the debt.
+    returned: Decimal | None = None
 
 
 class Allocation(BaseModel):
@@ -123,6 +125,12 @@ class Allocation(BaseModel):
     amount: str
     assigned_at: datetime
     standing: str
+    # Audit E-A05: originals are never edited. A correction adds a 'reversal' row that cancels the original
+    # and, optionally, a 'replacement' row. Only 'live' rows count.
+    kind: Literal["original", "reversal", "replacement"] = "original"
+    adjusts: UUID | None = None
+    correction_reason: str | None = None
+    live: bool = True
 
 
 class Receipt(BaseModel):
@@ -137,6 +145,10 @@ class Receipt(BaseModel):
     unallocated: str
     verification: str | None
     allocations: list[Allocation]
+    # Audit E-A05: held, allocated and available money never overlap.
+    held: str = "0.00"
+    available: str | None = None
+    reconciliations: list["Reconciliation"] = []
 
 
 class Obligation(BaseModel):
@@ -299,6 +311,9 @@ class RefundReview(BaseModel):
     authorized: str
     returned: str
     status: Literal["under_review", "declined", "authorized", "partially_paid", "paid"]
+    # Audit E-A08: later money joins the same undecided case; each addition is a new evidence version.
+    evidence_version: int = 1
+    open: bool = True
     portions: list[RefundPortion]
     decisions: list[RefundDecision]
 
@@ -507,6 +522,8 @@ class ExpenseCreate(Command):
     proof_asset_id: UUID
     shares: list[ExpenseShare] = Field(min_length=1, max_length=20)
     overrun_justification: Note | None = None
+    # Audit E-A11: the replacement of a corrected budgeted expense names its correction.
+    correction_id: UUID | None = None
 
     @model_validator(mode="after")
     def balanced(self) -> "ExpenseCreate":
@@ -665,3 +682,77 @@ class FeeEdition(BaseModel):
     effective_from: datetime
     effective_until: datetime | None
     assessments: int
+
+
+# --- Audit E-A05: treasury reconciliation, held funds and allocation corrections -----------------------
+
+
+class ReconciliationCreate(Command):
+    """The treasurer's reconciliation of one receipt (D037).
+
+    'allocated' examines live allocations (their exact total) and is the basis for a redistribution.
+    'reserved_for_review' holds unallocated money. 'available' records checked unallocated money.
+    'returned' is refused until the Q50 procedure for unmatched money is approved.
+    """
+
+    idempotency_key: UUID
+    fund_status: Literal["available", "reserved_for_review", "allocated", "returned"]
+    amount: Money
+    instructions: Note | None = None
+    allocation_ids: list[UUID] = Field(default=[], max_length=50)
+
+    @model_validator(mode="after")
+    def examined(self) -> "ReconciliationCreate":
+        if (self.fund_status == "allocated") != bool(self.allocation_ids):
+            raise ValueError("Only an 'allocated' reconciliation names allocations, and it must name some")
+        return self
+
+
+class HoldRelease(Command):
+    idempotency_key: UUID
+    reason: Note
+
+
+class RedistributionAuthorization(Command):
+    """Independent authorization of a redistribution: not the reconciler and not the payer."""
+
+    idempotency_key: UUID
+    evidence: Note
+
+
+class ReplacementPart(Command):
+    obligation_id: UUID
+    amount: Money
+
+
+class AllocationCorrection(Command):
+    """A compensating correction of one live allocation, based on an authorized reconciliation."""
+
+    idempotency_key: UUID
+    reconciliation_id: UUID
+    reason: Note
+    replacement: ReplacementPart | None = None
+
+
+class FundHold(BaseModel):
+    id: UUID
+    amount: str
+    held_at: datetime
+    released_at: datetime | None
+    release_reason: str | None
+
+
+class Reconciliation(BaseModel):
+    id: UUID
+    receipt_id: UUID
+    fund_status: str
+    amount: str
+    reviewed_at: datetime
+    instructions: str | None
+    authorized: bool
+    authorization_evidence: str | None
+    allocation_ids: list[UUID]
+    holds: list[FundHold]
+
+
+Receipt.model_rebuild()

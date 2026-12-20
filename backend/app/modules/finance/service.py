@@ -66,8 +66,12 @@ ERRORS = {
     "proof_required": (422, "A cleared finance proof document is required."),
     "duplicate_receipt": (409, "This payment is already recorded. A different cash payment needs a reason."),
     "verification_changed": (409, "The payment verification changed since submission. Submit it again."),
-    "unreconciled_funds": (409, "Only money the treasury has verified can be refunded."),
+    "unreconciled_funds": (
+        409,
+        "Only verified money, or money reconciled with authorized instructions, can be refunded or moved.",
+    ),
     "hold_required": (409, "An event debt needs a live seat hold with an open payment window."),
+    "policy_pending": (409, "This step waits for a finance policy that is not approved yet."),
     "invalid_input": (422, "The supplied information is invalid."),
 }
 
