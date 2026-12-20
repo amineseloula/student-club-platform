@@ -25,7 +25,9 @@ def main():
     parser.add_argument("--bin", type=Path, required=True, help="Native PostgreSQL bin directory")
     parser.add_argument("--case", help="Restrict pytest to a case expression")
     parser.add_argument(
-        "--upgrade", action="store_true", help="Load the baseline fixtures before migration 014"
+        "--upgrade",
+        action="store_true",
+        help="Load populated migration 014 before applying the membership migration",
     )
     args = parser.parse_args()
     if os.name != "nt":
@@ -154,7 +156,7 @@ def main():
                     CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
                 """)
                 migrations = sorted((ROOT / "supabase/migrations").glob("*.sql"))
-                baseline = [migration for migration in migrations if migration.name < "20261217001400"]
+                baseline = [migration for migration in migrations if migration.name < "20261220001900"]
                 for migration in baseline if args.upgrade else migrations:
                     psql(migration.read_bytes())
                     print("Executed", migration.name, flush=True)
@@ -174,11 +176,19 @@ def main():
                 fixtures = ROOT / "backend/tests/integration"
                 for file in ("008_009_fixture.sql", "010_011_fixture.sql"):
                     psql((fixtures / file).read_bytes())
+                identity_fixtures = ROOT / "backend/tests/modules/identity"
+                psql((identity_fixtures / "013a_identity_fixture.sql").read_bytes())
+                finance_fixture = (identity_fixtures / "013a_membership_finance_fixture.sql").read_bytes()
                 if args.upgrade:
+                    # Prove the membership migration coexists with preinstalled Package E functions.
+                    psql(finance_fixture)
                     for migration in migrations[len(baseline) :]:
                         psql(migration.read_bytes())
                         print("Upgraded populated disposable baseline with", migration.name, flush=True)
-                psql((ROOT / "backend/tests/modules/identity/013a_identity_fixture.sql").read_bytes())
+                else:
+                    # Installing E with plain CREATE also detects namespace collisions after clean replay.
+                    psql(finance_fixture)
+                psql((identity_fixtures / "013a_membership_fixture.sql").read_bytes())
                 options = ["-k", args.case] if args.case else []
                 subprocess.run(
                     [
