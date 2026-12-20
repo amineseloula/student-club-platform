@@ -21,6 +21,10 @@ COMMAND = text("""
     SELECT ldc_identity_api.command(CAST(:identity AS jsonb), :operation,
                                     CAST(:body AS jsonb), CAST(:correlation AS uuid))
 """)
+MEMBERSHIP_COMMAND = text("""
+    SELECT ldc_identity_api.membership_command(CAST(:identity AS jsonb), :operation,
+                                               CAST(:body AS jsonb), CAST(:correlation AS uuid))
+""")
 
 ERRORS = {
     "not_found": (404, "The verification request could not be found."),
@@ -29,6 +33,17 @@ ERRORS = {
     "identifier_conflict": (409, "The identifier cannot be assigned. Review the evidence independently."),
     "invalid_vocabulary": (422, "Choose a current academic program and study level."),
     "invalid_input": (422, "The supplied information is invalid."),
+    "membership_not_found": (404, "The membership record could not be found."),
+    "membership_pending": (409, "An application is already pending for the academic year."),
+    "membership_kind_conflict": (409, "The application type conflicts with the membership history."),
+    "term_exists": (409, "A membership term already exists for the academic year."),
+    "intake_closed": (409, "Membership intake is closed for the academic year."),
+    "membership_year_ended": (409, "The academic year has ended."),
+    "calendar_in_use": (409, "The calendar dates are in use by existing applications or academic intervals."),
+    "invalid_calendar": (422, "The dates or intake windows conflict with the academic calendar."),
+    "late_justification_required": (422, "A justification is required for a late application."),
+    "membership_terms_required": (409, "Reload and accept the current membership terms."),
+    "membership_evidence_required": (422, "The current membership policy requires additional evidence."),
 }
 
 
@@ -71,7 +86,7 @@ class IdentityService:
         proof = await self.database.actor_parameters(self.connection, self.identity, operation=operation)
         result = await Operations.execute(
             self.connection,
-            COMMAND,
+            MEMBERSHIP_COMMAND if operation.startswith("membership.") else COMMAND,
             {
                 "identity": json.dumps(proof),
                 "operation": operation,
