@@ -9,6 +9,16 @@ from pydantic import BaseModel, ConfigDict
 from app.core.errors import forbidden
 from app.security.authentication import VerifiedIdentity
 
+REVIEW_PERMISSION = ("identity.verification.review", "review", "student_verification")
+MFA_PERMISSIONS = frozenset(
+    {
+        REVIEW_PERMISSION,
+        ("account.lifecycle.manage", "manage", "account_lifecycle"),
+        ("account.lifecycle.read", "read", "account_lifecycle"),
+        ("privacy.account.review", "review", "account_deletion"),
+    }
+)
+
 
 class Grant(BaseModel):
     model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
@@ -42,11 +52,10 @@ class Actor:
         if not self.facts.student_verified:
             raise forbidden()
         # A privileged account lacking assurance cannot fall back to another role.
-        if any(grant.privileged for grant in self.facts.grants):
+        capability = (permission, operation, scope)
+        if capability in MFA_PERMISSIONS or any(grant.privileged for grant in self.facts.grants):
             self.require_mfa()
-        if not any(
-            (g.permission, g.operation, g.scope) == (permission, operation, scope) for g in self.facts.grants
-        ):
+        if not any((g.permission, g.operation, g.scope) == capability for g in self.facts.grants):
             raise forbidden()
 
     def require_owner(self, owner_id: UUID) -> None:

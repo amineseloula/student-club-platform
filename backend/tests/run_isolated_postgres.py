@@ -28,6 +28,7 @@ MEMBERSHIP_FIXTURE = ROOT / "backend/tests/modules/identity/013a_membership_fixt
 MEMBERSHIP_CONTRACT_STUBS = MEMBERSHIP_FIXTURE.with_name("013a_membership_finance_fixture.sql")
 GOVERNANCE_FIXTURE = MEMBERSHIP_FIXTURE.with_name("013a_governance_fixture.sql")
 LIFECYCLE_FIXTURE = MEMBERSHIP_FIXTURE.with_name("013a_lifecycle_fixture.sql")
+CROSS_PACKAGE_FIXTURE = MEMBERSHIP_FIXTURE.with_name("013a_cross_package_fixture.sql")
 
 
 def migration_files():
@@ -48,6 +49,7 @@ def migration_files():
         "20261220002000_membership_finance_integration.sql",
         "20261220003000_roles_permissions_governance.sql",
         "20261220003100_account_lifecycle_and_privacy.sql",
+        "20261220003200_identity_cross_package_contracts.sql",
     ]
     return files
 
@@ -249,6 +251,7 @@ def main():
         if not args.membership_contract_stubs:
             psql(GOVERNANCE_FIXTURE.read_bytes(), "-1")
             psql(LIFECYCLE_FIXTURE.read_bytes(), "-1")
+            psql(CROSS_PACKAGE_FIXTURE.read_bytes(), "-1")
         env = dict(
             os.environ,
             LDC_TEST_DATABASE_URL=f"postgresql+psycopg://ldc_runtime_test:{password}@/{DATABASE}?host={socket}",

@@ -12,15 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.errors import ApiError, forbidden, unavailable
 from app.db.database import Database
 from app.security.authentication import VerifiedIdentity
+from app.security.authorization import REVIEW_PERMISSION as REVIEW_PERMISSION
 from app.security.authorization import Actor, ActorFacts
 from app.shared.operations import Operations
-
-REVIEW_PERMISSION = ("identity.verification.review", "review", "student_verification")
-LIFECYCLE_STAFF_PERMISSIONS = {
-    ("account.lifecycle.manage", "manage", "account_lifecycle"),
-    ("account.lifecycle.read", "read", "account_lifecycle"),
-    ("privacy.account.review", "review", "account_deletion"),
-}
 
 COMMAND = text("""
     SELECT ldc_identity_api.command(CAST(:identity AS jsonb), :operation,
@@ -97,6 +91,16 @@ class CurrentEligibility(IdentityContract):
     annual_membership_id: UUID | None
 
 
+class ParticipantEligibility(BaseModel):
+    person_id: UUID
+    student_identity_id: UUID | None
+    student_verified: bool
+    active_membership: bool
+    annual_membership_id: UUID | None
+    dues_satisfied: bool | None
+    evaluated_at: datetime
+
+
 class IdentityService:
     def __init__(
         self, database: Database, connection: AsyncConnection, identity: VerifiedIdentity, correlation: str
@@ -136,6 +140,21 @@ class IdentityService:
         """Authorize D17 self-service for this parent in the consumer's transaction."""
         return (await self.eligibility(person_id)).person_id
 
+    async def participant(self, person_id: UUID | None = None) -> ParticipantEligibility:
+        """Resolve signed self-service eligibility before taking consumer write locks.
+
+        Package B supplies a protected resource owner when rechecking an existing booking.
+        This holds the current identity workflow guard through the consuming transaction.
+        """
+        await self.connection.execute(text("SELECT pg_advisory_xact_lock_shared(1303, 1)"))
+        result = await self.command("status")
+        if result["availability"] != "active":
+            raise forbidden()
+        participant = ParticipantEligibility.model_validate(result["facts"])
+        if person_id is not None and participant.person_id != person_id:
+            raise forbidden()
+        return participant
+
     async def eligibility(
         self, person_id: UUID, *, permission: tuple[str, str, str] | None = None
     ) -> CurrentEligibility:
@@ -167,8 +186,6 @@ class IdentityService:
             permission = grant.permission, grant.operation, grant.scope
             if permission == REVIEW_PERMISSION and self.identity.aal != "aal2":
                 review_mfa_required = True
-                continue
-            if permission in LIFECYCLE_STAFF_PERMISSIONS and self.identity.aal != "aal2":
                 continue
             try:
                 actor.require_permission(*permission)
