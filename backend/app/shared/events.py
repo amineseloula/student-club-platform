@@ -13,6 +13,9 @@ class EventName(StrEnum):
     MEMBERSHIP_RENEWED = "membership.renewed"
     MEMBERSHIP_REJECTED = "membership.rejected"
     ROLE_ASSIGNED = "role.assigned"
+    ROLE_REVOKED = "role.revoked"
+    SUCCESSION_INSTALLED = "succession.installed"
+    SUCCESSION_CLOSED = "succession.closed"
     REGISTRATION_CONFIRMED = "registration.confirmed"
     RESERVATION_EXPIRED = "reservation.expired"
     PAYMENT_VERIFIED = "payment.verified"
@@ -27,6 +30,9 @@ OWNERS = {
     EventName.MEMBERSHIP_RENEWED: "identity",
     EventName.MEMBERSHIP_REJECTED: "identity",
     EventName.ROLE_ASSIGNED: "identity",
+    EventName.ROLE_REVOKED: "identity",
+    EventName.SUCCESSION_INSTALLED: "identity",
+    EventName.SUCCESSION_CLOSED: "identity",
     EventName.REGISTRATION_CONFIRMED: "events",
     EventName.RESERVATION_EXPIRED: "events",
     EventName.PAYMENT_VERIFIED: "finance",
