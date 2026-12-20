@@ -81,6 +81,11 @@ FROM ldc_identity.academic_year y CROSS JOIN LATERAL (VALUES
 ) f(n,starts_on,ends_on,opens,closes,late_opens,late_closes)
 WHERE y.academic_year_id = pg_temp.fixture_id(904);
 
+INSERT INTO ldc_finance.annual_fee_edition(annual_fee_edition_id, dues_amount, effective_from, academic_year_id)
+VALUES (pg_temp.fixture_id(3602), 150.00, now()-interval '30 days', pg_temp.fixture_id(3502)),
+       (pg_temp.fixture_id(3604), 200.00, now()-interval '30 days', pg_temp.fixture_id(3504)),
+       (pg_temp.fixture_id(3605), 275.50, now()-interval '30 days', pg_temp.fixture_id(3505));
+
 INSERT INTO ldc_identity.calendar_interval (
     calendar_interval_id, interval_kind, label, start_date, end_date, academic_year_id
 )
@@ -118,3 +123,38 @@ CREATE POLICY membership_fixture_ended_verification ON ldc_identity.academic_ide
     FOR UPDATE TO ldc_fixture_test USING (
         academic_identifier_assignment_id = '00000000-0000-4000-8000-000000007325'
     );
+
+CREATE FUNCTION ldc_finance.membership_fixture_assessment_failure() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    IF NEW.annual_membership_id IS NOT NULL
+       AND current_setting('ldc_test.fail_membership_assessment', true) = 'on' THEN
+        RAISE SQLSTATE 'PMA01';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER membership_fixture_assessment_failure AFTER INSERT ON ldc_finance.financial_obligation
+FOR EACH ROW EXECUTE FUNCTION ldc_finance.membership_fixture_assessment_failure();
+
+-- Exercise the private interfaces with their real caller roles from the restricted fixture connection.
+CREATE SCHEMA membership_contract_test;
+GRANT USAGE ON SCHEMA membership_contract_test TO ldc_fixture_test;
+CREATE FUNCTION membership_contract_test.coverage(uuid, uuid, uuid, uuid, timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    RETURN ldc_finance.membership_coverage_v1($1, $2, $3, $4, $5);
+END;
+$$;
+CREATE FUNCTION membership_contract_test.assess(uuid, uuid, uuid, timestamptz) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    RETURN ldc_finance.assess_membership_v1($1, $2, $3, $4);
+END;
+$$;
+ALTER FUNCTION membership_contract_test.coverage(uuid, uuid, uuid, uuid, timestamptz) OWNER TO ldc_actor_reader;
+ALTER FUNCTION membership_contract_test.assess(uuid, uuid, uuid, timestamptz) OWNER TO ldc_identity_owner;
+REVOKE ALL ON FUNCTION membership_contract_test.coverage(uuid, uuid, uuid, uuid, timestamptz),
+    membership_contract_test.assess(uuid, uuid, uuid, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION membership_contract_test.coverage(uuid, uuid, uuid, uuid, timestamptz),
+    membership_contract_test.assess(uuid, uuid, uuid, timestamptz) TO ldc_fixture_test;

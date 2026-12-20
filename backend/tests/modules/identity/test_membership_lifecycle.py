@@ -173,7 +173,9 @@ async def test_review_requires_scope_assurance_independence_and_allows_recusal(a
     assert approved.json()["status"] == "approved"
 
 
-async def test_approval_rejection_race_creates_one_decision_audit_event_and_matching_effect(api, catalog):
+async def test_approval_rejection_race_creates_one_decision_audit_event_and_matching_effect(
+    api, catalog, assessment_rows
+):
     request = await submit(api, 305)
     first, second = decision(), decision("rejected")
     results = await asyncio.gather(
@@ -208,7 +210,7 @@ async def test_approval_rejection_race_creates_one_decision_audit_event_and_matc
         )
         assert result == 1
         assessments = await conn.scalar(
-            text("SELECT count(*) FROM membership_fixture.assessment WHERE person_id = :person"),
+            text(assessment_rows + "SELECT count(*) FROM assessments WHERE person_id = :person"),
             {"person": fixture_id(4305)},
         )
         assert assessments == (1 if winning_index == 0 else 0)
@@ -265,7 +267,9 @@ async def test_distinct_permanent_numbers_and_no_second_term_in_year(api):
     assert len(set(stored)) == 2
 
 
-async def test_renewal_reuses_identity_across_years_and_gaps_and_never_extends_pending(api, catalog):
+async def test_renewal_reuses_identity_across_years_and_gaps_and_never_extends_pending(
+    api, catalog, assessment_rows
+):
     current = await submit(api, 308)
     approved = await review(api, current["id"], decision())
     assert approved.status_code == 200, approved.json()
@@ -291,6 +295,19 @@ async def test_renewal_reuses_identity_across_years_and_gaps_and_never_extends_p
     assert [term["year_id"] for term in terms] == [
         str(fixture_id(n)) for n in (LATE_YEAR, NEXT_YEAR, CURRENT)
     ]
+    async with catalog.connect() as conn:
+        charges = (
+            await conn.execute(
+                text(assessment_rows + "SELECT year_id, amount FROM assessments WHERE person_id = :person"),
+                {"person": fixture_id(4308)},
+            )
+        ).all()
+        assert len(charges) == 3
+        assert dict(charges) == {
+            fixture_id(CURRENT): 100,
+            fixture_id(NEXT_YEAR): 150,
+            fixture_id(LATE_YEAR): 200,
+        }
     assert datetime.fromisoformat(terms[0]["effective_from"]) > datetime.fromisoformat(
         terms[1]["effective_until"]
     )
@@ -458,57 +475,135 @@ async def test_accepts_exact_terms_and_applies_configurable_evidence(api):
     assert (await standing(api, 310))["identity"] is None
 
 
-async def test_coverage_is_authoritative_and_independent_of_active_standing(api, target, catalog):
+async def finance_post(api, path, subject=1, **fields):
+    result = await api("POST", f"finance/{path}", subject, json={"idempotency_key": str(uuid4())} | fields)
+    assert result.status_code == 200, result.text
+    return result.json()
+
+
+async def test_coverage_is_authoritative_and_independent_of_active_standing(
+    api, target, catalog, component_finance, assessment_rows
+):
     request = await submit(api, 311)
     approved = await review(api, request["id"], decision())
     assert approved.status_code == 200, approved.json()
     term = approved.json()["annual_membership_id"]
-    async with catalog.begin() as conn:
+    async with catalog.connect() as conn:
         assessment = (
             await conn.execute(
-                text("""
-                SELECT person_id, year_id, fee_edition_id, amount FROM membership_fixture.assessment WHERE term_id = :term
-            """),
+                text(
+                    assessment_rows
+                    + """
+                    SELECT person_id, year_id, fee_edition_id, amount, assessment_id
+                    FROM assessments WHERE term_id = :term
+                """
+                ),
                 {"term": term},
             )
         ).one()
-        assert tuple(assessment) == (
+        assert tuple(assessment[:4]) == (
             fixture_id(4311),
             fixture_id(CURRENT),
-            fixture_id(3600),
+            fixture_id(3600 if component_finance else 905),
             Decimal("100.00"),
         )
-        await conn.execute(
-            text("""
-            UPDATE membership_fixture.assessment SET verified_sample = 75, pending_relief_sample = 25 WHERE term_id = :term
-        """),
-            {"term": term},
+    obligation = str(assessment.assessment_id)
+    assert (await standing(api, 311))["dues_satisfied"] is False
+    if component_finance:
+        async with catalog.begin() as conn:
+            await conn.execute(
+                text("""
+                    UPDATE membership_fixture.assessment SET verified_sample = 75, pending_relief_sample = 25
+                    WHERE term_id = :term
+                """),
+                {"term": term},
+            )
+    else:
+        receipt = await finance_post(
+            api,
+            "receipts",
+            payer_person_id=str(fixture_id(4311)),
+            amount="75.00",
+            received_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
+            method="cash",
+            reference="Synthetic partial dues",
         )
+        path = f"receipts/{receipt['id']}"
+        allocation = await finance_post(
+            api, f"{path}/allocations", allocations=[{"obligation_id": obligation, "amount": "75.00"}]
+        )
+        payment = await finance_post(
+            api,
+            f"{path}/verifications",
+            finding="verified",
+            evidence_assessment="Synthetic cash count matches",
+            allocation_ids=[allocation["allocations"][0]["id"]],
+        )
+        assert payment["verification"] == "verified"
+        assert (await standing(api, 311))["dues_satisfied"] is False
+        waiver = await finance_post(
+            api,
+            f"obligations/{obligation}/waiver-proposals",
+            amount="25.00",
+            justification="Synthetic relief",
+        )
+        assert waiver["status"] == "pending"
     assert (await api("GET", "me", 311)).json()["dues_satisfied"] is False
-    async with catalog.begin() as conn:
-        await conn.execute(
-            text("""
-            UPDATE membership_fixture.assessment SET approved_relief_sample = 25, pending_relief_sample = 0 WHERE term_id = :term
-        """),
-            {"term": term},
+    if component_finance:
+        async with catalog.begin() as conn:
+            await conn.execute(
+                text("""
+                    UPDATE membership_fixture.assessment SET approved_relief_sample = 25, pending_relief_sample = 0
+                    WHERE term_id = :term
+                """),
+                {"term": term},
+            )
+    else:
+        decision_result = await finance_post(
+            api, f"waiver-proposals/{waiver['id']}/decisions", subject=REVIEWER, decision="approved"
         )
+        assert decision_result["status"] == "approved"
     assert (await standing(api, 311))["dues_satisfied"] is True
     _, db = target
     async with db.transaction() as conn:
         current = await IdentityService(db, conn, confirmed(311), str(uuid4())).eligibility(fixture_id(4311))
         assert str(current.annual_membership_id) == term and current.dues_satisfied is True
-    async with catalog.begin() as conn:
-        await conn.execute(
-            text("UPDATE membership_fixture.assessment SET available = false WHERE term_id = :term"),
-            {"term": term},
+    if component_finance:
+        async with catalog.begin() as conn:
+            await conn.execute(
+                text("UPDATE membership_fixture.assessment SET available = false WHERE term_id = :term"),
+                {"term": term},
+            )
+    else:
+        await finance_post(
+            api, "refund-reviews", obligation_id=obligation, cause="other", basis="Synthetic coverage hold"
         )
     assert (await standing(api, 311))["dues_satisfied"] is None
     assert (await standing(api, 311))["active_membership"]
     assert (await standing(api, 312))["dues_satisfied"] is None
 
 
-async def test_legacy_fee_evidence_never_bypasses_installed_authoritative_coverage(api, catalog):
+async def test_legacy_fee_evidence_never_bypasses_installed_authoritative_coverage(
+    api, catalog, component_finance
+):
     assert (await api("GET", "me", 1)).json()["dues_satisfied"] is True
+    assert (await api("GET", "me", 6)).json()["dues_satisfied"] is False
+    if not component_finance:
+        missing = await standing(api, 4)
+        assert missing["active_membership"] and missing["dues_satisfied"] is None
+        async with catalog.connect() as conn:
+            cases = await conn.execute(
+                text("""
+                SELECT t.finance_assessment_id, o.financial_obligation_id
+                FROM ldc_identity.annual_membership t
+                LEFT JOIN ldc_finance.financial_obligation o USING (annual_membership_id)
+                WHERE t.annual_membership_id IN (:covered, :unassessed)
+                ORDER BY t.annual_membership_id
+            """),
+                {"covered": fixture_id(1301), "unassessed": fixture_id(1304)},
+            )
+            assert cases.all() == [(None, fixture_id(1901)), (None, None)]
+        return
     change = text(
         "UPDATE membership_fixture.legacy_coverage SET satisfied = :satisfied WHERE term_id = :term"
     )
@@ -524,47 +619,64 @@ async def test_legacy_fee_evidence_never_bypasses_installed_authoritative_covera
 
 
 @pytest.mark.parametrize("failure", ["membership_assessment", "identity_audit", "identity_outbox"])
-async def test_failed_effect_rolls_back_decision_assessment_audit_and_receipt(api, target, catalog, failure):
+async def test_failed_effect_rolls_back_decision_assessment_audit_and_receipt(
+    api, target, catalog, assessment_rows, failure
+):
     subject = {"membership_assessment": 313, "identity_audit": 314, "identity_outbox": 315}[failure]
     request = await submit(api, subject)
     body = decision()
+    correlation = str(uuid4())
     _, db = target
     with pytest.raises(ApiError) as raised:
         async with db.transaction() as conn:
             await conn.execute(
                 text("SELECT set_config(:setting, 'on', true)"), {"setting": f"ldc_test.fail_{failure}"}
             )
-            await IdentityService(db, conn, confirmed(REVIEWER), str(uuid4())).command(
+            await IdentityService(db, conn, confirmed(REVIEWER), correlation).command(
                 "membership.decide", body | {"request_id": request["id"]}
             )
     assert (raised.value.status, raised.value.code) == (503, "unavailable")
     async with catalog.connect() as conn:
         result = (
             await conn.execute(
-                text("""
+                text(
+                    assessment_rows
+                    + """
                 SELECT q.review_stage, d.membership_decision_id, i.membership_identity_id,
-                    (SELECT count(*) FROM membership_fixture.assessment WHERE person_id = :person),
+                    (SELECT count(*) FROM assessments WHERE person_id = :person),
                     (SELECT count(*) FROM ldc_ops.idempotency_record
                      WHERE operation_scope = 'identity.membership.decide.v1' AND request_key = :key),
                     (SELECT count(*) FROM ldc_shared.audit_event WHERE action = 'identity.membership.approved'
                      AND subject_description::jsonb->>'id' = :request),
+                    (SELECT count(*) FROM ldc_shared.audit_event WHERE action = 'finance.obligation.assessed'
+                     AND subject_description::jsonb->>'correlation' = :correlation),
                     (SELECT count(*) FROM ldc_ops.transactional_outbox
                      WHERE protected_payload::jsonb->>'resource_id' = :request)
                 FROM ldc_identity.membership_request q
                 LEFT JOIN ldc_identity.membership_decision d USING (membership_request_id)
                 LEFT JOIN ldc_identity.membership_identity i USING (student_identity_id)
                 WHERE q.membership_request_id = CAST(:request AS uuid)
-            """),
+            """
+                ),
                 {
                     "person": fixture_id(4000 + subject),
                     "key": body["idempotency_key"],
                     "request": request["id"],
+                    "correlation": correlation,
                 },
             )
         ).one()
-        assert tuple(result) == ("pending", None, None, 0, 0, 0, 0)
+        assert tuple(result) == ("pending", None, None, 0, 0, 0, 0, 0)
     successful = await review(api, request["id"], body)
     assert successful.status_code == 200, successful.json()
+    async with catalog.connect() as conn:
+        assert (
+            await conn.scalar(
+                text(assessment_rows + "SELECT count(*) FROM assessments WHERE person_id = :person"),
+                {"person": fixture_id(4000 + subject)},
+            )
+            == 1
+        )
 
 
 async def test_membership_tables_and_finance_interface_are_private(target):
@@ -573,19 +685,24 @@ async def test_membership_tables_and_finance_interface_are_private(target):
         access = (
             await conn.execute(
                 text("""
+                    WITH contracts AS (
+                        SELECT f.oid, f.proname FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
+                        WHERE n.nspname = 'ldc_finance'
+                    )
                 SELECT (SELECT has_table_privilege(current_user, c.oid, 'select')
                         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                         WHERE n.nspname = 'ldc_identity' AND c.relname = 'membership_request'),
                        (SELECT has_table_privilege(current_user, c.oid, 'insert')
                         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                         WHERE n.nspname = 'ldc_identity' AND c.relname = 'annual_membership'),
-                       (SELECT has_function_privilege(current_user, f.oid, 'execute')
-                        FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
-                        WHERE n.nspname = 'ldc_finance' AND f.proname = 'assess_membership_v1'),
+                           (SELECT has_function_privilege(current_user, oid, 'execute') FROM contracts
+                            WHERE proname = 'assess_membership_v1'),
+                           (SELECT has_function_privilege(current_user, oid, 'execute') FROM contracts
+                            WHERE proname = 'membership_coverage_v1'),
                        has_function_privilege(current_user, 'ldc_identity_api.membership_case(uuid,uuid)', 'execute'),
                        has_table_privilege(current_user, 'ldc_identity_api.membership_fixture_activation', 'insert'),
                        ldc_identity_api.membership_command('{}', 'membership.standing', '{}', gen_random_uuid())
             """)
             )
         ).one()
-        assert tuple(access) == (False, False, False, False, False, {"error": "forbidden"})
+        assert tuple(access) == (False, False, False, False, False, False, {"error": "forbidden"})

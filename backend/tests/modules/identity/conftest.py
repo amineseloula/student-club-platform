@@ -4,6 +4,7 @@ import os
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.main import create_app
@@ -38,3 +39,26 @@ async def catalog(target):
         yield engine
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def component_finance(catalog):
+    async with catalog.connect() as conn:
+        return await conn.scalar(text("SELECT to_regnamespace('membership_fixture') IS NOT NULL"))
+
+
+@pytest.fixture
+def assessment_rows(component_finance):
+    if component_finance:
+        return "WITH assessments AS (SELECT * FROM membership_fixture.assessment)"
+    return """
+        WITH assessments AS (
+            SELECT o.financial_obligation_id AS assessment_id, o.annual_fee_edition_id AS fee_edition_id,
+                   t.annual_membership_id AS term_id, t.academic_year_id AS year_id,
+                   s.person_id, o.assessed_amount AS amount, o.assessed_at
+            FROM ldc_finance.financial_obligation o
+            JOIN ldc_identity.annual_membership t USING (annual_membership_id)
+            JOIN ldc_identity.membership_identity m USING (membership_identity_id)
+            JOIN ldc_identity.student_identity s USING (student_identity_id)
+        )
+    """

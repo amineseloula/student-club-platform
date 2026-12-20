@@ -16,6 +16,36 @@ DATABASE = "ldc_008_009_validation"
 DB_IMAGE = "sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7"
 TEST_IMAGE = "ldc-008-009-test:20261216"
 PYTHON_IMAGE = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+FOUNDATION_FIXTURES = (
+    ROOT / "backend/tests/integration/008_009_fixture.sql",
+    ROOT / "backend/tests/integration/010_011_fixture.sql",
+)
+MODULE_FIXTURES = (
+    ROOT / "backend/tests/modules/identity/013a_identity_fixture.sql",
+    ROOT / "backend/tests/modules/finance/013e_finance_fixture.sql",
+)
+MEMBERSHIP_FIXTURE = ROOT / "backend/tests/modules/identity/013a_membership_fixture.sql"
+MEMBERSHIP_CONTRACT_STUBS = MEMBERSHIP_FIXTURE.with_name("013a_membership_finance_fixture.sql")
+
+
+def migration_files():
+    manifest = json.loads((ROOT / "docs/database/implementation/006b_migration_manifest.json").read_text())
+    files = sorted((ROOT / "supabase/migrations").glob("*.sql"))
+    assert [file.name for file in files] == [
+        *manifest["migrations"],
+        "20261216001000_security_runtime_groups.sql",
+        "20261216001100_security_private_storage_policies.sql",
+        "20261216001200_signed_identity_interface.sql",
+        "20261216001300_shared_service_interfaces.sql",
+        "20261217001400_account_and_student_verification.sql",
+        "20261220001500_finance_obligations_and_receipts.sql",
+        "20261220001600_finance_verification_and_coverage.sql",
+        "20261220001700_finance_relief_refunds_posting.sql",
+        "20261220001800_finance_budgets_reports_exports.sql",
+        "20261220001900_membership_lifecycle.sql",
+        "20261220002000_membership_finance_integration.sql",
+    ]
+    return files
 
 
 def docker(*args, data=None, env=None):
@@ -50,6 +80,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", action="store_true", help="Build the pinned Python test image first")
     parser.add_argument("--case", help="Restrict pytest to a case expression")
+    parser.add_argument(
+        "--membership-contract-stubs",
+        action="store_true",
+        help="Run Package A component tests on 019 with disposable finance doubles",
+    )
     args = parser.parse_args()
     assert docker("context", "inspect", "desktop-linux", "--format", "{{.Endpoints.docker.Host}}") == (
         "npipe:////./pipe/dockerDesktopLinuxEngine"
@@ -68,17 +103,9 @@ def main():
     peer_password = secrets.token_hex(24)
     fixture_password = secrets.token_hex(24)
     key = secrets.token_hex(32)
-    manifest = json.loads((ROOT / "docs/database/implementation/006b_migration_manifest.json").read_text())
-    files = sorted((ROOT / "supabase/migrations").glob("*.sql"))
-    assert [file.name for file in files[:9]] == manifest["migrations"]
-    assert [file.name for file in files[9:]] == [
-        "20261216001000_security_runtime_groups.sql",
-        "20261216001100_security_private_storage_policies.sql",
-        "20261216001200_signed_identity_interface.sql",
-        "20261216001300_shared_service_interfaces.sql",
-        "20261217001400_account_and_student_verification.sql",
-        "20261220001900_membership_lifecycle.sql",
-    ]
+    files = migration_files()
+    if args.membership_contract_stubs:
+        files = files[:-1]
 
     def psql(source, *options):
         payload = source.encode("utf-8") if isinstance(source, str) else source
@@ -210,12 +237,11 @@ def main():
             "('https://auth.fixture.invalid/auth/v1',decode('" + key + "','hex'));\n",
             "-1",
         )
-        fixture = ROOT / "backend/tests/integration/008_009_fixture.sql"
-        psql(fixture.read_bytes(), "-1")
-        psql((fixture.parent / "010_011_fixture.sql").read_bytes(), "-1")
-        psql((ROOT / "backend/tests/modules/identity/013a_identity_fixture.sql").read_bytes(), "-1")
-        psql((ROOT / "backend/tests/modules/identity/013a_membership_finance_fixture.sql").read_bytes(), "-1")
-        psql((ROOT / "backend/tests/modules/identity/013a_membership_fixture.sql").read_bytes(), "-1")
+        for fixture in (*FOUNDATION_FIXTURES, *MODULE_FIXTURES):
+            psql(fixture.read_bytes(), "-1")
+        if args.membership_contract_stubs:
+            psql(MEMBERSHIP_CONTRACT_STUBS.read_bytes(), "-1")
+        psql(MEMBERSHIP_FIXTURE.read_bytes(), "-1")
         env = dict(
             os.environ,
             LDC_TEST_DATABASE_URL=f"postgresql+psycopg://ldc_runtime_test:{password}@/{DATABASE}?host={socket}",
@@ -268,6 +294,8 @@ def main():
         test_info = isolation(tests)
         assert all(not mount["RW"] for mount in test_info["Mounts"])
         options = ["-k", args.case] if args.case else []
+        if args.membership_contract_stubs:
+            options.append("tests/modules/identity/test_membership_lifecycle.py")
         result = subprocess.run(
             [
                 *DOCKER,
