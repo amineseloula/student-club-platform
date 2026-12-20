@@ -25,6 +25,11 @@ MEMBERSHIP_COMMAND = text("""
     SELECT ldc_identity_api.membership_command(CAST(:identity AS jsonb), :operation,
                                                CAST(:body AS jsonb), CAST(:correlation AS uuid))
 """)
+GOVERNANCE_COMMAND = text("""
+    SELECT ldc_identity_api.governance_command(CAST(:identity AS jsonb), :operation,
+                                               CAST(:body AS jsonb), CAST(:correlation AS uuid))
+""")
+OWNER_COMMANDS = {"membership": MEMBERSHIP_COMMAND, "governance": GOVERNANCE_COMMAND}
 
 ERRORS = {
     "not_found": (404, "The verification request could not be found."),
@@ -44,6 +49,8 @@ ERRORS = {
     "late_justification_required": (422, "A justification is required for a late application."),
     "membership_terms_required": (409, "Reload and accept the current membership terms."),
     "membership_evidence_required": (422, "The current membership policy requires additional evidence."),
+    "governance_not_found": (404, "The governance record could not be found."),
+    "governance_grant_overlap": (409, "The person already has that role during the requested dates."),
 }
 
 
@@ -86,7 +93,7 @@ class IdentityService:
         proof = await self.database.actor_parameters(self.connection, self.identity, operation=operation)
         result = await Operations.execute(
             self.connection,
-            MEMBERSHIP_COMMAND if operation.startswith("membership.") else COMMAND,
+            OWNER_COMMANDS.get(operation.partition(".")[0], COMMAND),
             {
                 "identity": json.dumps(proof),
                 "operation": operation,

@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from run_isolated_postgres import (
     DATABASE,
     FOUNDATION_FIXTURES,
+    GOVERNANCE_FIXTURE,
     MEMBERSHIP_CONTRACT_STUBS,
     MEMBERSHIP_FIXTURE,
     MODULE_FIXTURES,
@@ -41,8 +42,8 @@ def main():
     upgrade.add_argument(
         "--upgrade-from",
         type=int,
-        choices=(13, 19),
-        help="Populate the documented staging baseline (013) or membership baseline (019) before upgrading",
+        choices=(13, 19, 20),
+        help="Populate migration 013, 019, or the integrated migration 020 before upgrading",
     )
     parser.add_argument(
         "--membership-contract-stubs",
@@ -54,8 +55,10 @@ def main():
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
     migrations = migration_files()
+    if args.membership_contract_stubs and args.upgrade_from == 20:
+        parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
-        migrations = migrations[:-1]
+        migrations = migrations[:19]
     baseline = 18 if args.upgrade else args.upgrade_from or len(migrations)
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
@@ -215,7 +218,9 @@ def main():
                     migrate(migrations[18:19], "Upgraded populated disposable baseline with")
                 psql(MEMBERSHIP_FIXTURE.read_bytes())
                 if baseline < len(migrations):
-                    migrate(migrations[19:], "Upgraded populated disposable baseline with")
+                    migrate(migrations[max(19, baseline) :], "Upgraded populated disposable baseline with")
+                if not args.membership_contract_stubs:
+                    psql(GOVERNANCE_FIXTURE.read_bytes())
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")
