@@ -11,6 +11,7 @@ from time import sleep
 from urllib.parse import urlencode
 
 from run_isolated_postgres import (
+    CROSS_PACKAGE_FIXTURE,
     DATABASE,
     FOUNDATION_FIXTURES,
     GOVERNANCE_FIXTURE,
@@ -43,8 +44,8 @@ def main():
     upgrade.add_argument(
         "--upgrade-from",
         type=int,
-        choices=(13, 19, 20, 30),
-        help="Populate migration 013, 019, 020, or the integrated migration 030 before upgrading",
+        choices=(13, 19, 20, 30, 31),
+        help="Populate migration 013, 019, 020, 030, or the integrated migration 031 before upgrading",
     )
     parser.add_argument(
         "--membership-contract-stubs",
@@ -56,11 +57,13 @@ def main():
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
     migrations = migration_files()
-    if args.membership_contract_stubs and args.upgrade_from in {20, 30}:
+    if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31}:
         parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
         migrations = migrations[:19]
-    baseline = 18 if args.upgrade else {30: 21}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
+    baseline = (
+        18 if args.upgrade else {30: 21, 31: 22}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
+    )
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
     nonce = secrets.token_hex(5)
@@ -221,9 +224,10 @@ def main():
                 if not args.membership_contract_stubs:
                     migrate(migrations[max(19, baseline) : 21], "Upgraded populated disposable baseline with")
                     psql(GOVERNANCE_FIXTURE.read_bytes())
-                    if baseline < len(migrations):
-                        migrate(migrations[21:], "Upgraded populated disposable baseline with")
+                    migrate(migrations[max(21, baseline) : 22], "Upgraded populated disposable baseline with")
                     psql(LIFECYCLE_FIXTURE.read_bytes())
+                    migrate(migrations[max(22, baseline) :], "Upgraded populated disposable baseline with")
+                    psql(CROSS_PACKAGE_FIXTURE.read_bytes())
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")
