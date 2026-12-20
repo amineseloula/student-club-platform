@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.core.errors import forbidden, unavailable
+from app.core.errors import error_response, forbidden, unavailable
 from app.dependencies.auth import AuthenticatedIdentity, CurrentActor, IdentityConnection
 from app.modules.finance.exports import render_pdf, render_xlsx
 from app.modules.finance.schemas import (
@@ -373,14 +373,21 @@ EXPORT_TYPES = {
 
 
 @router.get("/finance/exports/{export_id}/file", response_class=Response)
-async def export_file(export_id: UUID, service: Service, _actor: Exporter):
-    """Access is checked again at every download; a user who lost finance.export gets nothing."""
-    result = await service.command("export_file", {"export_id": str(export_id)})
+async def export_file(export_id: UUID, request: Request, service: Service, _actor: Exporter):
+    """Access is checked again at every download; a user who lost finance.export gets nothing.
+
+    Audit E-A13: the export becomes 'available' only after a rendition succeeds. A failed rendition is
+    recorded as 'failed' and answered with 503 without raising, so the request transaction keeps that record.
+    """
+    target = {"export_id": str(export_id)}
+    result = await service.command("export_file", target)
     media_type, render = EXPORT_TYPES[result["export"]["format"]]
     try:
         content = render(result["statement"])
-    except (KeyError, ValueError, ArithmeticError) as error:
-        raise unavailable() from error
+    except (KeyError, ValueError, ArithmeticError, UnicodeError):
+        await service.command("complete_export", target | {"outcome": "failed"})
+        return error_response(request, unavailable())
+    await service.command("complete_export", target | {"outcome": "available"})
     name = f"ldc-statement-{result['statement']['from_date']}.{result['export']['format']}"
     return Response(
         content,

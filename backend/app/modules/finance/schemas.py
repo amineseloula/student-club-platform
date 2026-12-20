@@ -620,6 +620,8 @@ class Statement(BaseModel):
     approved_relief: str
     verified_collections: str
     budget_use: list[BudgetUse]
+    # Audit E-A12: how each operational figure is scoped; all are rebuilt from facts dated at or before as_of.
+    measure_scope: dict[str, str] | None = None
 
 
 class StatementSummary(BaseModel):
@@ -639,6 +641,7 @@ class Export(BaseModel):
     id: UUID
     statement_id: UUID
     format: Literal["pdf", "xlsx"]
+    # Audit E-A13: 'requested' until a rendition succeeds ('available') or fails ('failed').
     outcome: str
     requested_at: datetime
     produced_at: datetime | None

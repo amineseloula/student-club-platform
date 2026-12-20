@@ -183,6 +183,26 @@ Shared or cross-module notes for Step 3 (please confirm): no shared object chang
 
 Verification: 151 passed (148 + 3) on a fresh database and when upgrading populated 013 and 019 baselines. With migration 023 replaced by an empty file, all 3 new tests fail. `ldc_app_runtime` still executes only `ldc_finance_api.command` and holds no privilege on the new tables.
 
+### Step 4 · Statement figures, exports and the Budget page (migration `20261220002400_finance_audit_statements_exports.sql`)
+
+| Finding | Correction | Regression test |
+| --- | --- | --- |
+| **E-A12** (HIGH) verified collections ignore later findings | `statement_view` counts an allocation once, in the period of its first positive check, and only if the finding in effect at the statement's cutoff still verifies it (new `allocation_verified(allocation, instant)` and `first_verified_at`). A later rejection, a newer review that leaves it out, or a reversal removes it from that instant on. Every operational figure is rebuilt only from facts dated at or before `as_of`, and a new `measure_scope` says how each one is scoped (pending: open at `as_of`; rejected and relief: decided in the period; collections: as above). | `test_audit_statements_exports.py::test_verified_collections_follow_the_finding_at_the_cutoff`: a rejection lowers a new statement by 100.00, the earlier statement keeps its figure |
+| **E-A13** (MEDIUM) export fidelity and outcome | `exports.py`: the budget-use section is exported; an amount above 15 significant digits is written as exact text in XLSX; PDF rows are wrapped (at cell borders, then spaces), never cut; text outside the built-in font's Windows-1252 letters is written as its Unicode code (`<U+0627>`) instead of being lost, and XLSX keeps the original. `request_export` now records `requested`; the download route records `available` only after a successful rendition, or `failed` (answered 503 without raising, so the record is kept). An available export never changes again. | `test_exports_keep_budget_use_rows`, `test_pdf_wraps_long_text_and_keeps_other_scripts`, `test_xlsx_never_rounds_large_amounts` (no database), the outcome lifecycle in the statement test, and the E4 export test now expects `requested` before download |
+| **E-A16** (MEDIUM) Budget page uses UTC and floats | New `frontend/src/pages/board/Budget/budgetMath.js`: the reporting year, month and current plan follow the Algiers civil date; money is kept as whole centimes (BigInt) and shown exactly; only the progress-bar percentage is approximate. `BudgetPage.jsx` uses it. | `budgetMath.test.js` (Node's built-in runner, `node --test src/pages/board/Budget/budgetMath.test.js`, no new package): 23:30 UTC on 31 January and 31 December, plan choice, exact sums |
+
+Still open for E-A13: real Arabic glyphs in the PDF need an embedded font file (a new asset); please decide whether the club wants one. E-S02 (a two-connection test that a concurrent commit with an earlier timestamp cannot change an issued statement) and E-S03 (timing and size limits) are not done: the figures are rebuilt from dated facts, but they are not stored at issue time, because the statement table has no column for them.
+
+Verification: 155 passed (151 + 4) on a fresh database and when upgrading populated 013 and 019 baselines; 53 non-database tests pass; frontend lint, build and the 3 Node tests pass. With migration 024 replaced by an empty file, the statement test and the updated E4 export test fail. `ldc_app_runtime` still executes only `command` and cannot update `report_export`.
+
+### Needs other owners (not changed by finance)
+
+- **E-A14** (C, Shared): finance emits `waiver.decided`, `refund_review.opened`, `refund.decided`, `refund.executed` and `ledger.posted`, while `backend/app/shared/events.py` names `waiver.approved`, and the worker has no finance consumer. The names and the consumer must be agreed with C and Shared before notifications are delivered.
+- **E-A15** (frontend owners): the treasurer screens in `frontend/src/admin/` and the routes in `frontend/src/App.jsx` are prototypes with in-memory data. They are outside the finance folders, so they were not changed. Proposal: label them "Prototype, not connected" or hide them until each is connected to the finance API (which now has every operation they need).
+- **E-A02 / E-A08** (B): the actual hold-confirm and expiry transitions and B's expiry call into finance.
+- **E-A07** (D): attachment and retrieval permissions for finance proofs.
+- **E-S01** (governance, Amine): may the president both authorize a refund and approve its posting? Until confirmed, this overlap is not treated as verified.
+
 ## Decisions to confirm with the lead
 
 1. Migration versions `001500` and `001600` were taken as the next numbers after `001400`. Rename them if another module reserved them.

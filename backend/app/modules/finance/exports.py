@@ -3,6 +3,11 @@
 Both formats are built from the same rows, so their totals always match. Spreadsheet text is written as
 inline strings, never formulas, and text that a spreadsheet could read as a formula gets a leading
 apostrophe. Amounts stay exact Decimal values; nothing passes through floating point.
+
+Audit E-A13: every statement section is exported, budget use included. An amount with more than 15
+significant digits (Excel's exact limit) is written as text so it is never rounded. PDF lines are wrapped,
+never cut. The built-in PDF font only has Western European (Windows-1252) letters, so any other character
+is written as its Unicode code, for example <U+0627>, instead of being lost; the XLSX keeps the original text.
 """
 
 import io
@@ -13,6 +18,9 @@ from xml.sax.saxutils import escape
 
 Cell = str | Decimal | int
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+EXCEL_EXACT_DIGITS = 15
+PDF_LINE_WIDTH = 100
+PDF_LINES_PER_PAGE = 54
 XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
@@ -68,7 +76,26 @@ def statement_rows(statement: dict) -> list[list[Cell]]:
                 line["description"],
             ]
         )
+    rows += [
+        [],
+        ["Budget use (DZD, recognized by this statement's postings)"],
+        ["Category", "Category allocation", "Event allocation", "Posted (DZD)"],
+    ]
+    for use in statement.get("budget_use", []):
+        rows.append(
+            [
+                use["label"],
+                use["category_allocation_id"],
+                use["event_allocation_id"] or "",
+                amount(use["posted"]),
+            ]
+        )
     return rows
+
+
+def exact_in_excel(value: Decimal | int) -> bool:
+    """Excel keeps 15 significant digits; a longer number would be silently rounded."""
+    return len(str(abs(value)).replace(".", "").lstrip("0")) <= EXCEL_EXACT_DIGITS
 
 
 def safe_text(value: str) -> str:
@@ -91,7 +118,7 @@ def render_xlsx(statement: dict) -> bytes:
         cells = []
         for column, value in enumerate(row):
             ref = f"{column_name(column)}{row_number}"
-            if isinstance(value, Decimal | int) and not isinstance(value, bool):
+            if isinstance(value, Decimal | int) and not isinstance(value, bool) and exact_in_excel(value):
                 cells.append(f'<c r="{ref}"><v>{value}</v></c>')
             else:
                 cells.append(
@@ -143,15 +170,51 @@ def render_xlsx(statement: dict) -> bytes:
     return buffer.getvalue()
 
 
-def pdf_text(value: Cell) -> str:
-    text = str(value).encode("latin-1", "replace").decode("latin-1")
-    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+def pdf_display(value: Cell) -> str:
+    """Text the built-in font can show: other characters become their visible <U+XXXX> code."""
+    shown = []
+    for char in str(value):
+        try:
+            char.encode("cp1252")
+            shown.append(" " if ord(char) < 32 else char)
+        except UnicodeEncodeError:
+            shown.append(f"<U+{ord(char):04X}>")
+    return "".join(shown)
+
+
+def pdf_string(text: str) -> bytes:
+    raw = text.encode("cp1252")
+    return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+
+
+def wrap(text: str, width: int = PDF_LINE_WIDTH) -> list[str]:
+    """Split a long line into pieces of at most width characters, preferring cell borders, then spaces.
+
+    Nothing but the breaking space is dropped.
+    """
+    pieces = []
+    while len(text) > width:
+        border = text.rfind(" | ", width // 3, width - 1)
+        if border != -1:
+            pieces.append(text[: border + 2])
+            text = text[border + 3 :]
+            continue
+        cut = text.rfind(" ", width // 2, width + 1)
+        if cut == -1:
+            pieces.append(text[:width])
+            text = text[width:]
+        else:
+            pieces.append(text[:cut])
+            text = text[cut + 1 :]
+    return pieces + [text]
 
 
 def render_pdf(statement: dict) -> bytes:
     """A plain A4 text report: one line per row, cells separated by ' | ', 54 lines per page."""
-    lines = [" | ".join(str(cell) for cell in row) for row in statement_rows(statement)]
-    pages = [lines[start : start + 54] for start in range(0, len(lines), 54)] or [[]]
+    rows = statement_rows(statement)
+    lines = [piece for row in rows for piece in wrap(pdf_display(" | ".join(str(cell) for cell in row)))]
+    size = PDF_LINES_PER_PAGE
+    pages = [lines[start : start + size] for start in range(0, len(lines), size)] or [[]]
     objects: list[bytes] = []
 
     def add(body: bytes) -> int:
@@ -163,11 +226,11 @@ def render_pdf(statement: dict) -> bytes:
     font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
     kids = []
     for page_lines in pages:
-        commands = ["BT", "/F1 9 Tf", "11 TL", "40 800 Td"]
+        commands = [b"BT", b"/F1 9 Tf", b"11 TL", b"40 800 Td"]
         for text in page_lines:
-            commands.append(f"({pdf_text(text[:150])}) Tj T*")
-        commands.append("ET")
-        stream = "\n".join(commands).encode("latin-1")
+            commands.append(b"(" + pdf_string(text) + b") Tj T*")
+        commands.append(b"ET")
+        stream = b"\n".join(commands)
         content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
         kids.append(
             add(

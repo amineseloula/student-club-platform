@@ -362,7 +362,8 @@ async def test_exports_match_and_neutralize_formulas(api):
     files = {}
     for kind in ("pdf", "xlsx"):
         made = await ok(await api("POST", exports, TREASURER, json=key() | {"format": kind}))
-        assert (made["format"], made["outcome"]) == (kind, "available")
+        # Audit E-A13: nothing is available until a rendition succeeds.
+        assert (made["format"], made["outcome"], made["produced_at"]) == (kind, "requested", None)
         # Only a holder of finance.export may request or download.
         assert (await api("POST", exports, PRESIDENT, json=key() | {"format": kind})).status_code == 403
         download = f"finance/exports/{made['id']}/file"

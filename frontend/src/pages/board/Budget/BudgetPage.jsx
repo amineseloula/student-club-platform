@@ -6,11 +6,9 @@ import ProgressBar from '../../../components/ProgressBar/ProgressBar';
 import StatCard from '../../../components/StatCard/StatCard';
 import StatusBadge from '../../../components/StatusBadge/StatusBadge';
 import { financeApi } from '../../../services/authService';
-import { formatDate, formatMoney, formatNumber } from '../../../utils/format';
+import { formatDate } from '../../../utils/format';
+import { algiersDay, currentPlan, formatDzd, percentOf, periods, toCents } from './budgetMath';
 import styles from './BudgetPage.module.css';
-
-// The API sends exact DZD strings ("1250.00"). They become numbers here only to be displayed.
-const amount = (value) => Number(value || 0);
 
 const MESSAGES = {
   // The backend also answers "forbidden" when a finance role signed in without its second factor.
@@ -18,30 +16,12 @@ const MESSAGES = {
   unauthenticated: 'Please sign in again to see the budget.',
 };
 
-function isoDay(date) {
-  return date.toISOString().slice(0, 10);
-}
-
-function periods(today) {
-  const year = today.getUTCFullYear();
-  const month = today.getUTCMonth();
-  return {
-    year: [`${year}-01-01`, `${year + 1}-01-01`],
-    month: [isoDay(new Date(Date.UTC(year, month, 1))), isoDay(new Date(Date.UTC(year, month + 1, 1)))],
-    monthName: today.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' }),
-  };
-}
-
-// The plan covering today, otherwise the most recent one.
-function currentPlan(budgets, day) {
-  const sorted = [...budgets].sort((a, b) => b.period_start.localeCompare(a.period_start));
-  return sorted.find((plan) => plan.period_start <= day && day <= plan.period_end) || sorted[0] || null;
-}
-
 function LevelRow({ name, level }) {
-  const limit = amount(level.limit);
-  const used = amount(level.posted) + amount(level.committed);
-  const percent = limit > 0 ? Math.round((used / limit) * 100) : 0;
+  // Audit E-A16: exact centimes for amounts and the over-budget test; the percentage only draws the bar.
+  const limit = toCents(level.limit);
+  const used = toCents(level.posted) + toCents(level.committed);
+  const share = percentOf(used, limit);
+  const percent = Math.round(share);
   const isOver = used > limit;
 
   return (
@@ -49,13 +29,13 @@ function LevelRow({ name, level }) {
       <div className={styles.budgetText}>
         <p className={styles.budgetName}>{name}</p>
         <p className={styles.budgetAmounts}>
-          {formatNumber(used)} / {formatMoney(limit)}
+          {formatDzd(used)} / {formatDzd(limit)} DZD
         </p>
       </div>
       <div className={styles.budgetBar}>
         <ProgressBar
-          value={used}
-          max={limit || 1}
+          value={Math.min(share, 100)}
+          max={100}
           tone={isOver ? 'danger' : 'success'}
           label={`${name}: ${percent}% of the budget used`}
         />
@@ -72,8 +52,10 @@ export default function BudgetPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    // Audit E-A16: the reporting periods and the current plan follow the Algiers calendar, like statements.
     const today = new Date();
-    const { year, month, monthName } = periods(today);
+    const day = algiersDay(today);
+    const { year, month, monthName } = periods(day);
 
     Promise.all([
       financeApi.budgets(controller.signal),
@@ -83,7 +65,7 @@ export default function BudgetPage() {
       .then(([budgets, yearTotals, monthTotals]) => {
         setState({
           status: 'ready',
-          plan: currentPlan(budgets, isoDay(today)),
+          plan: currentPlan(budgets, day),
           yearTotals,
           monthTotals,
           monthName,
@@ -132,9 +114,11 @@ export default function BudgetPage() {
         <div>
           <p className={styles.heroLabel}>Net result this year (approved postings)</p>
           <p className={styles.heroValue}>
-            {formatNumber(amount(yearTotals.net))} <span className={styles.heroUnit}>DZD</span>
+            {formatDzd(toCents(yearTotals.net))} <span className={styles.heroUnit}>DZD</span>
           </p>
-          <p className={styles.heroHint}>Updated on {loadedAt.toLocaleString('en-US')}</p>
+          <p className={styles.heroHint}>
+            Updated on {loadedAt.toLocaleString('en-US', { timeZone: 'Africa/Algiers' })} (Algiers time)
+          </p>
         </div>
         <span className={styles.heroIcon}>
           <Icon name="wallet" size={46} strokeWidth={1.8} />
@@ -145,21 +129,21 @@ export default function BudgetPage() {
         <StatCard
           size="lg"
           label={`Income · ${monthName}`}
-          value={formatNumber(amount(monthTotals.income))}
+          value={formatDzd(toCents(monthTotals.income))}
           unit="DZD"
           hint={`${monthTotals.postings} approved postings`}
         />
         <StatCard
           size="lg"
           label={`Expenses · ${monthName}`}
-          value={formatNumber(amount(monthTotals.expense))}
+          value={formatDzd(toCents(monthTotals.expense))}
           unit="DZD"
           hint="Approved postings only"
         />
         <StatCard
           size="lg"
           label="Available budget"
-          value={plan ? formatNumber(amount(plan.available)) : '—'}
+          value={plan ? formatDzd(toCents(plan.available)) : '—'}
           unit="DZD"
           hint={plan ? 'After commitments and spending' : 'No annual plan yet'}
         />
@@ -182,7 +166,7 @@ export default function BudgetPage() {
           {plan?.categories.length ? (
             <>
               <p className={styles.transactionMeta}>
-                {formatDate(plan.period_start)} – {formatDate(plan.period_end)} · limit {formatMoney(amount(plan.limit))}
+                {formatDate(plan.period_start)} – {formatDate(plan.period_end)} · limit {formatDzd(toCents(plan.limit))} DZD
               </p>
               <ul className={styles.list}>
                 {plan.categories.map((category) => (
