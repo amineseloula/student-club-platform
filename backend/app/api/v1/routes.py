@@ -4,10 +4,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.dependencies.auth import CurrentActor
+from app.modules.finance.router import router as finance_router
 from app.modules.identity.router import router as identity_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(identity_router)
+router.include_router(finance_router)
 
 
 class IdentitySummary(BaseModel):

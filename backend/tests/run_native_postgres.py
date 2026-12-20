@@ -179,6 +179,7 @@ def main():
                         psql(migration.read_bytes())
                         print("Upgraded populated disposable baseline with", migration.name, flush=True)
                 psql((ROOT / "backend/tests/modules/identity/013a_identity_fixture.sql").read_bytes())
+                psql((ROOT / "backend/tests/modules/finance/013e_finance_fixture.sql").read_bytes())
                 options = ["-k", args.case] if args.case else []
                 subprocess.run(
                     [

@@ -1,0 +1,105 @@
+"""Finance request and response shapes. Amounts travel as exact DZD strings, never floats."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+from app.shared.values import dzd
+
+
+def positive_dzd(value: str) -> str:
+    # dzd() rejects more than two decimals; the guarded SQL checks the same rule again.
+    if dzd(value) <= 0:
+        raise ValueError("A positive DZD amount is required")
+    return value
+
+
+Money = Annotated[
+    str,
+    StringConstraints(pattern=r"^(0|[1-9][0-9]{0,15})([.][0-9]{1,2})?$"),
+    AfterValidator(positive_dzd),
+]
+Reference = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]+$")
+]
+
+
+class Command(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class ReceiptCreate(Command):
+    idempotency_key: UUID
+    payer_person_id: UUID
+    amount: Money
+    received_at: AwareDatetime
+    method: Literal["cash", "bank_transfer", "other_manual"]
+    reference: Reference
+
+
+class AllocationPart(Command):
+    obligation_id: UUID
+    amount: Money
+
+
+class AllocationRequest(Command):
+    idempotency_key: UUID
+    allocations: list[AllocationPart] = Field(min_length=1, max_length=20)
+
+
+class Assessment(Command):
+    """Sent by module A (annual dues) or B (paid event hold) inside their own transaction."""
+
+    source_kind: Literal["annual_dues", "event"]
+    source_id: UUID
+    person_id: UUID
+    quoted_amount: Money | None = None
+
+
+class Allocation(BaseModel):
+    id: UUID
+    obligation_id: UUID
+    amount: str
+    assigned_at: datetime
+    standing: str
+
+
+class Receipt(BaseModel):
+    id: UUID
+    payer_person_id: UUID
+    amount: str
+    received_at: datetime
+    method: str
+    reference: str
+    recorded_at: datetime
+    allocated: str
+    unallocated: str
+    verification: str | None
+    allocations: list[Allocation]
+
+
+class Obligation(BaseModel):
+    id: UUID
+    source_kind: Literal["annual_dues", "event"]
+    source_id: UUID
+    person_id: UUID
+    assessed: str
+    assessed_at: datetime
+    allocated: str
+    approved_relief: str
+    outstanding: str
+
+
+class OwnObligation(BaseModel):
+    """A student's own view: amounts only, no receipt or staff detail (FR-FIN-003)."""
+
+    id: UUID
+    source_kind: Literal["annual_dues", "event"]
+    source_id: UUID
+    assessed: str
+    assessed_at: datetime
+    allocated: str
+    approved_relief: str
+    outstanding: str

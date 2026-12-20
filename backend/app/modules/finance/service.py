@@ -1,0 +1,74 @@
+"""Access to the guarded finance commands (ldc_finance_api.command) in the caller's transaction."""
+
+import json
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.core.errors import ApiError, forbidden, unavailable
+from app.db.database import Database
+from app.modules.finance.schemas import Assessment, Obligation
+from app.security.authentication import VerifiedIdentity
+from app.shared.operations import Operations
+
+RECORD_PERMISSION = ("finance.record", "record", "payment_receipt")
+ALLOCATE_PERMISSION = ("finance.allocate", "allocate", "payment_receipt")
+
+COMMAND = text("""
+    SELECT ldc_finance_api.command(CAST(:identity AS jsonb), :operation,
+                                   CAST(:body AS jsonb), CAST(:correlation AS uuid))
+""")
+
+ERRORS = {
+    "not_found": (404, "The financial record could not be found."),
+    "conflict": (409, "The source or quoted amount has changed. Reload before trying again."),
+    "different_student": (409, "A receipt can only pay obligations of the same student."),
+    "receipt_exceeded": (409, "The allocations are larger than the unallocated part of the receipt."),
+    "obligation_exceeded": (409, "An allocation is larger than the amount still due."),
+    "invalid_input": (422, "The supplied information is invalid."),
+}
+
+
+class FinanceService:
+    def __init__(
+        self, database: Database, connection: AsyncConnection, identity: VerifiedIdentity, correlation: str
+    ):
+        self.database = database
+        self.connection = connection
+        self.identity = identity
+        self.correlation = correlation
+
+    async def command(self, operation: str, body: dict | None = None):
+        proof = await self.database.actor_parameters(self.connection, self.identity, operation=operation)
+        result = await Operations.execute(
+            self.connection,
+            COMMAND,
+            {
+                "identity": json.dumps(proof),
+                "operation": operation,
+                "body": json.dumps(body or {}),
+                "correlation": self.correlation,
+            },
+        )
+        if isinstance(result, dict) and "error" in result:
+            code = result["error"]
+            if code == "forbidden":
+                raise forbidden()
+            if code not in ERRORS:
+                raise unavailable()
+            status, message = ERRORS[code]
+            raise ApiError(status, code, message)
+        return result
+
+    async def assess_obligation(self, request: Assessment) -> Obligation:
+        """For modules A and B only: create or replay the one obligation of a source, in their transaction.
+
+        Finance derives the amount from the source owner's rows. A replay returns the original debt.
+        A changed event quote raises 409, and a person who does not own the source raises 403.
+        """
+        result = await self.command("assess_obligation", request.model_dump(mode="json"))
+        return Obligation.model_validate(result)
+
+    async def obligations_of(self, person_id: UUID, window: dict) -> list[dict]:
+        return await self.command("person_obligations", window | {"person_id": str(person_id)})
