@@ -16,6 +16,11 @@ from app.security.authorization import Actor, ActorFacts
 from app.shared.operations import Operations
 
 REVIEW_PERMISSION = ("identity.verification.review", "review", "student_verification")
+LIFECYCLE_STAFF_PERMISSIONS = {
+    ("account.lifecycle.manage", "manage", "account_lifecycle"),
+    ("account.lifecycle.read", "read", "account_lifecycle"),
+    ("privacy.account.review", "review", "account_deletion"),
+}
 
 COMMAND = text("""
     SELECT ldc_identity_api.command(CAST(:identity AS jsonb), :operation,
@@ -29,7 +34,16 @@ GOVERNANCE_COMMAND = text("""
     SELECT ldc_identity_api.governance_command(CAST(:identity AS jsonb), :operation,
                                                CAST(:body AS jsonb), CAST(:correlation AS uuid))
 """)
-OWNER_COMMANDS = {"membership": MEMBERSHIP_COMMAND, "governance": GOVERNANCE_COMMAND}
+LIFECYCLE_COMMAND = text("""
+    SELECT ldc_identity_api.lifecycle_command(CAST(:identity AS jsonb), :operation,
+                                              CAST(:body AS jsonb), CAST(:correlation AS uuid))
+""")
+OWNER_COMMANDS = {
+    "membership": MEMBERSHIP_COMMAND,
+    "governance": GOVERNANCE_COMMAND,
+    "lifecycle": LIFECYCLE_COMMAND,
+    "privacy": LIFECYCLE_COMMAND,
+}
 
 ERRORS = {
     "not_found": (404, "The verification request could not be found."),
@@ -51,6 +65,9 @@ ERRORS = {
     "membership_evidence_required": (422, "The current membership policy requires additional evidence."),
     "governance_not_found": (404, "The governance record could not be found."),
     "governance_grant_overlap": (409, "The person already has that role during the requested dates."),
+    "account_lifecycle_not_found": (404, "The account record could not be found."),
+    "privacy_not_found": (404, "The privacy request could not be found."),
+    "privacy_pending": (409, "An account deletion request is already open."),
 }
 
 
@@ -150,6 +167,8 @@ class IdentityService:
             permission = grant.permission, grant.operation, grant.scope
             if permission == REVIEW_PERMISSION and self.identity.aal != "aal2":
                 review_mfa_required = True
+                continue
+            if permission in LIFECYCLE_STAFF_PERMISSIONS and self.identity.aal != "aal2":
                 continue
             try:
                 actor.require_permission(*permission)
