@@ -173,6 +173,9 @@ async def test_verification_drives_coverage_without_posting(api, finance, catalo
 
 
 async def test_coverage_scope_and_verifier_independence(api, finance):
+    await finance(
+        "assess_obligation", Assessment(source_kind="annual_dues", source_id=DUES, person_id=PERSON)
+    )
     # The wrong student never sees amounts; a source with no obligation is unavailable.
     assert (
         await finance("coverage", CoverageQuery(source_kind="annual_dues", source_id=DUES, person_id=OTHER))

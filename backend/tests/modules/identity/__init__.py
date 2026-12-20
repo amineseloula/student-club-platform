@@ -1,0 +1,1 @@
+"""Package A integration tests."""

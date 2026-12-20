@@ -10,7 +10,15 @@ from tempfile import TemporaryDirectory
 from time import sleep
 from urllib.parse import urlencode
 
-from run_isolated_postgres import DATABASE, ROOT
+from run_isolated_postgres import (
+    DATABASE,
+    FOUNDATION_FIXTURES,
+    MEMBERSHIP_CONTRACT_STUBS,
+    MEMBERSHIP_FIXTURE,
+    MODULE_FIXTURES,
+    ROOT,
+    migration_files,
+)
 
 ROLES = {
     "LDC_TEST_DATABASE_URL": ("ldc_runtime_test", "ldc_app_runtime"),
@@ -24,13 +32,31 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True, help="Native PostgreSQL bin directory")
     parser.add_argument("--case", help="Restrict pytest to a case expression")
+    upgrade = parser.add_mutually_exclusive_group()
+    upgrade.add_argument(
+        "--upgrade",
+        action="store_true",
+        help="Populate migration 018 before upgrading",
+    )
+    upgrade.add_argument(
+        "--upgrade-from",
+        type=int,
+        choices=(13, 19),
+        help="Populate the documented staging baseline (013) or membership baseline (019) before upgrading",
+    )
     parser.add_argument(
-        "--upgrade", action="store_true", help="Load the baseline fixtures before migration 014"
+        "--membership-contract-stubs",
+        action="store_true",
+        help="Run Package A component tests on 019 with disposable finance doubles",
     )
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
+    migrations = migration_files()
+    if args.membership_contract_stubs:
+        migrations = migrations[:-1]
+    baseline = 18 if args.upgrade else args.upgrade_from or len(migrations)
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
     nonce = secrets.token_hex(5)
@@ -139,7 +165,11 @@ def main():
                 assert psql(check, database="postgres") == expected
                 psql(f"CREATE DATABASE {DATABASE};", database="postgres", atomic=False)
                 assert psql(check) == f"{DATABASE}|{cluster}|t"
-                print("Verified disposable PostgreSQL with a local Unix socket and TCP disabled.", flush=True)
+                version = psql("SHOW server_version;")
+                print(
+                    f"Verified disposable PostgreSQL {version} with a local Unix socket and TCP disabled.",
+                    flush=True,
+                )
                 psql("""
                     CREATE ROLE anon NOLOGIN;
                     CREATE ROLE authenticated NOLOGIN;
@@ -153,11 +183,13 @@ def main():
                     CREATE SCHEMA extensions;
                     CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
                 """)
-                migrations = sorted((ROOT / "supabase/migrations").glob("*.sql"))
-                baseline = [migration for migration in migrations if migration.name < "20261217001400"]
-                for migration in baseline if args.upgrade else migrations:
-                    psql(migration.read_bytes())
-                    print("Executed", migration.name, flush=True)
+
+                def migrate(batch, message):
+                    for migration in batch:
+                        psql(migration.read_bytes())
+                        print(message, migration.name, flush=True)
+
+                migrate(migrations[:baseline], "Executed")
                 test_env = dict(os.environ, LDC_TEST_CONTEXT_KEY=proof_key, LDC_TEST_CLUSTER=cluster)
                 for variable, (role, group) in ROLES.items():
                     password = secrets.token_hex(24)
@@ -171,16 +203,22 @@ def main():
                     "INSERT INTO ldc_access.identity_trust (issuer,proof_key) VALUES "
                     f"('https://auth.fixture.invalid/auth/v1',decode('{proof_key}','hex'));"
                 )
-                fixtures = ROOT / "backend/tests/integration"
-                for file in ("008_009_fixture.sql", "010_011_fixture.sql"):
-                    psql((fixtures / file).read_bytes())
-                if args.upgrade:
-                    for migration in migrations[len(baseline) :]:
-                        psql(migration.read_bytes())
-                        print("Upgraded populated disposable baseline with", migration.name, flush=True)
-                psql((ROOT / "backend/tests/modules/identity/013a_identity_fixture.sql").read_bytes())
-                psql((ROOT / "backend/tests/modules/finance/013e_finance_fixture.sql").read_bytes())
+                for fixture in FOUNDATION_FIXTURES:
+                    psql(fixture.read_bytes())
+                if baseline == 13:
+                    migrate(migrations[13:18], "Upgraded populated disposable baseline with")
+                for fixture in MODULE_FIXTURES:
+                    psql(fixture.read_bytes())
+                if args.membership_contract_stubs:
+                    psql(MEMBERSHIP_CONTRACT_STUBS.read_bytes())
+                if baseline <= 18:
+                    migrate(migrations[18:19], "Upgraded populated disposable baseline with")
+                psql(MEMBERSHIP_FIXTURE.read_bytes())
+                if baseline < len(migrations):
+                    migrate(migrations[19:], "Upgraded populated disposable baseline with")
                 options = ["-k", args.case] if args.case else []
+                if args.membership_contract_stubs:
+                    options.append("tests/modules/identity/test_membership_lifecycle.py")
                 subprocess.run(
                     [
                         sys.executable,

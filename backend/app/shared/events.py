@@ -11,6 +11,7 @@ class EventName(StrEnum):
     STUDENT_VERIFICATION_DECIDED = "student_verification.decided"
     MEMBERSHIP_APPROVED = "membership.approved"
     MEMBERSHIP_RENEWED = "membership.renewed"
+    MEMBERSHIP_REJECTED = "membership.rejected"
     ROLE_ASSIGNED = "role.assigned"
     REGISTRATION_CONFIRMED = "registration.confirmed"
     RESERVATION_EXPIRED = "reservation.expired"
@@ -24,6 +25,7 @@ OWNERS = {
     EventName.STUDENT_VERIFICATION_DECIDED: "identity",
     EventName.MEMBERSHIP_APPROVED: "identity",
     EventName.MEMBERSHIP_RENEWED: "identity",
+    EventName.MEMBERSHIP_REJECTED: "identity",
     EventName.ROLE_ASSIGNED: "identity",
     EventName.REGISTRATION_CONFIRMED: "events",
     EventName.RESERVATION_EXPIRED: "events",

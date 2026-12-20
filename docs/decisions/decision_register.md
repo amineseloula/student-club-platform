@@ -398,6 +398,22 @@ The project owner expressly approved these decisions on 16 December 2026. They r
 | D045 | Profile images | Versioned profile use | Approve one person-to-media association with at most one effective assignment, uploader provenance, replacement history, rights and clearance. | No public files, buckets or upload/delivery policy is authorized here. |
 | D046 | Local execution | Workstation-only gate | Local migration execution authorized only with verified host isolation and confirmed ldc-local target. | No hosted access, real data or OS security changes. |
 
+## Task 013A.3 · Owner-approved local development policy
+
+These decisions refine D012, D024 and D025 for implementation and synthetic testing. Hosted membership intake, calendar administration and board decisions stay disabled pending institutional and operational approval.
+
+| Area | Development decision |
+| --- | --- |
+| Eligibility and evidence | Require an active account, confirmed institutional mailbox and current approved student verification. Reuse the verified academic evidence and preserve its reference. Keep supplemental evidence requirements configurable and subject to institutional confirmation. |
+| Intake and terms | Configure regular and late windows for each academic year. Opening is inclusive and closing is exclusive. Late applicants supply a justification for board review. Every initial and renewal application records acceptance of the current terms edition and the acceptance time. |
+| Pending scope and repeat attempts | Allow one pending application per person and target year across application kinds. After rejection or withdrawal, allow a fresh application during an applicable intake window if the student remains eligible. |
+| Review and conflicts | Require an active board member, current scoped membership-review authority and the required assurance. Prohibit self-review. Record the recusal of a conflicted reviewer and prevent that reviewer from deciding the case. Leave the application pending for governance escalation when no independent authorized reviewer is available. |
+| Decisions and annual standing | Decide timely applications before the target year ends, including after intake closes. Record the decision, reviewer, justification and relevant times. Approval starts standing at the later of the decision and year start. Renewals require a new application and fresh approval. Reuse the permanent LDC identifier and preserve terms and gaps. |
+
+Actual dates, terms, evidence policy, production permission assignments, conflict escalation authority and institutional approval remain open for hosted use. Production assurance and activation remain subject to Q27 and the existing hosted trust gates.
+
+**Owner decision pending · Club identifier format.** D003, D011 and D025 require a unique, permanent identifier. A09 models the value as opaque text. The local implementation uses `LDC-<UUID>` for new identifiers and preserves existing values. Confirm the production display format before issuing real identifiers.
+
 ## Interpretation and change control
 
 - A **decision** above is authoritative within its scope. For Task 002B, an approved resolution supersedes any earlier note that the corresponding question was open. A **proposed** design, test fixture, priority, permission label or recommendation is subject to review. An **open** entry in the [question register](open_questions.md) cannot be settled by an example, test case or mock. Tests for open branches become executable after the choice is recorded.
