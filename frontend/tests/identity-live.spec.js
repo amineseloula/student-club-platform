@@ -1,0 +1,224 @@
+import { expect, test } from '@playwright/test';
+import process from 'node:process';
+
+const live = Boolean(process.env.LDC_A7_LIVE_API);
+const reference = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+async function signedIn(browser, subject, route, viewport) {
+  const context = await browser.newContext({ viewport });
+  const token = JSON.parse(process.env.LDC_A7_SESSIONS)[subject];
+  const user = { id: reference(subject), email: `fixture${subject}@estin.dz`, email_confirmed_at: '2020-01-01T00:00:00Z' };
+  await context.addInitScript(({ token, user }) => {
+    if (location.hostname !== '127.0.0.1' || localStorage.getItem('ldc-browser-fixture-started')) return;
+    localStorage.setItem('ldc-browser-fixture-started', '1');
+    localStorage.setItem('ldc-auth-session', JSON.stringify({
+      access_token: token, refresh_token: 'browser-fixture-refresh', token_type: 'bearer',
+      expires_at: Math.floor(Date.now() / 1000) + 260, expires_in: 260, user,
+    }));
+  }, { token, user });
+  // Only provider operations are simulated. /api/v1 requests go to the disposable FastAPI process.
+  await context.route('https://auth.fixture.invalid/auth/v1/**', async (request) => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': '*' };
+    if (request.request().method() === 'OPTIONS' || request.request().url().endsWith('/logout')) {
+      await request.fulfill({ status: 204, headers });
+    } else {
+      await request.fulfill({ json: user, headers });
+    }
+  });
+  const page = await context.newPage();
+  await page.goto(`/#${route}`);
+  return { page, context };
+}
+
+async function confirm(page, title) {
+  await page.getByRole('dialog', { name: title }).getByRole('button', { name: 'Confirmer l’action' }).click();
+}
+
+async function applyMembership(page, year, button) {
+  await page.getByLabel('Année universitaire', { exact: true }).selectOption(reference(year));
+  await page.getByLabel('Filière').selectOption(reference(902));
+  await page.getByLabel('Niveau d’études').selectOption(reference(903));
+  await page.getByLabel('J’accepte ces conditions d’adhésion').check();
+  const submitted = page.waitForResponse((response) => response.url().endsWith('/api/v1/membership-requests') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: button }).click();
+  await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+  const application = await (await submitted).json();
+  expect(application).toMatchObject({ year_id: reference(year), status: 'pending' });
+  return application.id;
+}
+
+async function approveApplication(page, id) {
+  await page.goto('/#/bureau/candidatures');
+  await page.reload();
+  await page.getByRole('button', { name: 'Ouvrir le dossier' }).first().click();
+  await page.locator('#membership-outcome').selectOption('approved');
+  await page.locator('#membership-basis').fill('Examen local du dossier');
+  await page.getByRole('button', { name: 'Confirmer l’action' }).click();
+  const decision = page.waitForResponse((response) => /\/membership-requests\/[^/]+\/decisions$/.test(response.url()));
+  await confirm(page, 'Approuver');
+  expect(await (await decision).json()).toMatchObject({ id, status: 'approved' });
+  await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+}
+
+test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
+  test.skip(!live, 'Run with the disposable native PostgreSQL browser harness');
+  test.describe.configure({ mode: 'default' });
+
+  test('mobile admission and renewal use real membership decisions and Finance coverage', async ({ browser }, info) => {
+    test.setTimeout(45_000);
+    const mobile = await signedIn(browser, 318, '/membre/adhesion', { width: 390, height: 844 });
+    const staff = await signedIn(browser, 4, '/membre/adhesion', { width: 1280, height: 900 });
+    await expect(staff.page.getByRole('definition').filter({ hasText: /^Active$/ })).toBeVisible();
+    await expect(staff.page.getByText('Couverture indisponible', { exact: true })).toBeVisible();
+    const covered = await signedIn(browser, 1, '/membre/adhesion');
+    await expect(covered.page.getByText('Couverte', { exact: true })).toBeVisible();
+    await covered.page.goto('/#/membre/parametres');
+    await covered.page.getByRole('main').getByRole('button', { name: 'Se déconnecter', exact: true }).click();
+    await expect(covered.page.getByRole('heading', { name: /accès.*restreint/i })).toBeVisible();
+    await covered.context.close();
+    await staff.page.goto('/#/a-propos');
+    await expect(staff.page.getByText('Approved Fixture President', { exact: true })).toBeVisible();
+    await staff.page.goto('/#/bureau/calendrier');
+    await staff.page.getByRole('button', { name: 'AR', exact: true }).click();
+    await expect(staff.page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(staff.page.getByRole('heading', { name: 'التقويم الجامعي' })).toBeVisible();
+    await staff.page.getByRole('button', { name: 'EN', exact: true }).click();
+    await expect(staff.page.getByRole('heading', { name: 'Academic calendar' })).toBeVisible();
+    await staff.page.getByRole('button', { name: 'FR', exact: true }).click();
+    await staff.page.locator('#calendar-year').selectOption(reference(904));
+    await staff.page.locator('#calendar-name').fill('Local academic year');
+    await staff.page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+    await confirm(staff.page, 'Enregistrer');
+    await expect(staff.page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    await expect(staff.page.locator('#calendar-year option:checked')).toHaveText('Local academic year');
+    await expect(mobile.page.getByText('Couverture indisponible', { exact: true })).toBeVisible();
+    expect(await mobile.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await mobile.page.goto('/#/bureau/candidatures');
+    await expect(mobile.page.getByRole('heading', { name: /accès.*restreint/i })).toBeVisible();
+    await mobile.page.goto('/#/membre/adhesion');
+    await approveApplication(staff.page, await applyMembership(mobile.page, 904, 'Demander une adhésion'));
+    await mobile.page.reload();
+    await expect(mobile.page.getByText('Couverture insuffisante', { exact: true })).toBeVisible();
+    await approveApplication(staff.page, await applyMembership(mobile.page, 3502, 'Renouveler mon adhésion'));
+    await mobile.page.reload();
+    await expect(mobile.page.getByText('Membership fixture 3502 · Planifiée', { exact: true })).toBeVisible();
+    await expect(mobile.page.getByText('Couverture insuffisante', { exact: true })).toBeVisible();
+    await mobile.page.screenshot({ path: info.outputPath('membership-mobile.png'), fullPage: true });
+    await staff.page.screenshot({ path: info.outputPath('membership-review-desktop.png'), fullPage: true });
+    await staff.context.close();
+    await mobile.context.close();
+  });
+
+  test('privacy intake, withdrawal and independent approval stay separate from access revocation', async ({ browser }, info) => {
+    const owner = await signedIn(browser, 319, '/membre/compte', { width: 390, height: 844 });
+    const reviewer = await signedIn(browser, 320, '/bureau/confidentialite');
+    const submit = async () => {
+      await owner.page.getByRole('button', { name: 'Demander la suppression du compte' }).click();
+      await confirm(owner.page, 'Demander la suppression du compte');
+      await expect(owner.page.getByText('En attente', { exact: true })).toBeVisible();
+    };
+    await submit();
+    await owner.page.locator('summary').filter({ hasText: 'Retirer la demande' }).click();
+    await owner.page.getByRole('textbox', { name: 'Motif', exact: true }).fill('Retrait avant examen');
+    await owner.page.getByRole('button', { name: 'Retirer la demande' }).click();
+    await confirm(owner.page, 'Retirer la demande');
+    await expect(owner.page.getByText('Retirée', { exact: true })).toBeVisible();
+    await submit();
+    await reviewer.page.reload();
+    await reviewer.page.getByRole('button', { name: 'Ouvrir le dossier' }).first().click();
+    await reviewer.page.locator('#privacy-outcome').selectOption('approve');
+    await reviewer.page.locator('#privacy-reason').fill('Demande recevable. Traitement en attente.');
+    await reviewer.page.getByRole('button', { name: 'Confirmer l’action' }).click();
+    await confirm(reviewer.page, 'Approuver');
+    await expect(reviewer.page.getByText('Approuvée · traitement en attente de règles autorisées').first()).toBeVisible();
+    await owner.page.reload();
+    await expect(owner.page.getByText('Approuvée · traitement en attente de règles autorisées')).toBeVisible();
+    await expect(owner.page.getByRole('button', { name: 'Retirer la demande' })).toHaveCount(0);
+    await owner.page.goto('/#/membre/profil');
+    await expect(owner.page.getByRole('heading', { name: 'Mon profil' })).toBeVisible();
+    await reviewer.page.screenshot({ path: info.outputPath('privacy-review-desktop.png'), fullPage: true });
+    await reviewer.context.close();
+    await owner.context.close();
+  });
+
+  test('authorized standing changes cut off an existing browser session', async ({ browser }) => {
+    const owner = await signedIn(browser, 319, '/membre/profil');
+    const operator = await signedIn(browser, 321, `/bureau/comptes/${reference(5319)}`);
+    const change = async (status, title) => {
+      await operator.page.locator('#transition-kind').selectOption(status);
+      await operator.page.locator('#transition-reason').fill(`Examen local ${status}`);
+      await operator.page.getByRole('button', { name: 'Confirmer l’action' }).click();
+      await confirm(operator.page, title);
+      await expect(operator.page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    };
+    await change('suspended', 'Suspendre le compte');
+    await owner.page.reload();
+    await expect(owner.page.getByRole('alert')).toContainText('suspendu');
+    await change('active', 'Réactiver le compte');
+    await owner.page.reload();
+    await expect(owner.page.getByRole('heading', { name: 'Mon profil' })).toBeVisible();
+    await change('revoked', 'Révoquer l’accès au compte');
+    await expect(operator.page.locator('#transition-kind')).toHaveCount(0);
+    await owner.page.reload();
+    await expect(owner.page.getByRole('alert')).toContainText('révoqué');
+    await operator.context.close();
+    await owner.context.close();
+  });
+
+  test('governance uses live grants and an exact-date handover without exposing publication tools', async ({ browser }, info) => {
+    test.setTimeout(65_000);
+    const president = await signedIn(browser, 4, '/membre/gouvernance');
+    const nominee = await signedIn(browser, 6, '/membre/gouvernance', { width: 430, height: 875 });
+    await president.page.locator('#role-person').fill(reference(106));
+    await president.page.locator('#role-id').selectOption('synthetic_events');
+    await president.page.locator('#grant-reason').fill('Exercice synthétique');
+    await president.page.getByRole('button', { name: 'Attribuer un rôle' }).click();
+    await confirm(president.page, 'Attribuer un rôle');
+    await expect(president.page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+    await nominee.page.reload();
+    await expect(nominee.page.getByText('Synthetic events coordinator · Dans la période d’attribution')).toBeVisible();
+    const granted = president.page.getByRole('listitem').filter({ hasText: 'Synthetic events coordinator · Dans la période d’attribution' });
+    await granted.locator('summary').filter({ hasText: 'Révoquer le rôle' }).click();
+    await granted.getByRole('textbox', { name: 'Motif', exact: true }).fill('Fin de l’exercice');
+    await granted.getByRole('button', { name: 'Révoquer le rôle' }).click();
+    await confirm(president.page, 'Révoquer le rôle');
+    await expect(president.page.getByText(/Synthetic events coordinator · Révoqué/).last()).toBeVisible();
+
+    await president.page.locator('#nominee').fill(reference(106));
+    await president.page.locator('#nomination-reason').fill('Passation synthétique');
+    const start = Date.now() + 12_000;
+    const local = (time) => {
+      const date = new Date(time);
+      return new Date(time - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    };
+    await president.page.locator('#mandate-start').fill(local(start));
+    await president.page.locator('#offer-cutoff').fill(local(start + 22_000));
+    await president.page.locator('#mandate-end').fill(local(start + 27_000));
+    const offerResponse = president.page.waitForResponse((response) => /\/api\/v1\/succession-requests$/.test(response.url())
+      && response.request().method() === 'POST');
+    await president.page.getByRole('button', { name: 'Proposer un successeur' }).click();
+    await confirm(president.page, 'Proposer un successeur');
+    const offer = await (await offerResponse).json();
+    expect(offer.status).toBe('pending');
+    await nominee.page.locator('#open-succession').fill(offer.id);
+    await nominee.page.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    await nominee.page.getByRole('button', { name: 'Accepter ce mandat' }).click();
+    await confirm(nominee.page, 'Accepter ce mandat');
+    await expect(nominee.page.getByRole('button', { name: 'Confirmer la passation' })).toBeVisible({ timeout: 16000 });
+    await nominee.page.getByRole('button', { name: 'Confirmer la passation' }).click();
+    await confirm(nominee.page, 'Confirmer la passation');
+    await expect(nominee.page.getByRole('button', { name: 'Confirmer la passation' })).toHaveCount(0);
+    await president.page.getByRole('button', { name: 'Vérifier le statut' }).click();
+    await president.page.getByRole('button', { name: 'Installer le successeur' }).click();
+    await confirm(president.page, 'Installer le successeur');
+    await expect(president.page.getByText('Installé', { exact: true })).toBeVisible();
+    await president.page.screenshot({ path: info.outputPath('governance-handover-desktop.png'), fullPage: true });
+    const expiresIn = Math.max(0, start + 27_000 - Date.now() + 250);
+    await new Promise((resolve) => setTimeout(resolve, expiresIn));
+    await nominee.page.reload();
+    await expect(nominee.page.getByRole('heading', { name: 'Catalogue des rôles' })).toBeVisible();
+    await expect(nominee.page.getByRole('heading', { name: 'Attribuer un rôle' })).toHaveCount(0);
+    await nominee.context.close();
+    await president.context.close();
+  });
+});

@@ -69,6 +69,7 @@ export function createAuthService(auth, browser) {
   return {
     initialize: () => callback ??= consumeCallback(),
     session: async () => resultOf(await client().getSession()).session,
+    assurance: async () => resultOf(await client().mfa.getAuthenticatorAssuranceLevel()).currentLevel,
     subscribe: (notify) => auth?.onAuthStateChange(notify).data.subscription.unsubscribe ?? (() => {}),
     isRecovery,
     markRecovery: (session) => setRecovery(browser, session.user.id),

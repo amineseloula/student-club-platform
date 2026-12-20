@@ -1,21 +1,26 @@
 import { Fragment, useState } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
+import { hasScope } from '../../pages/Identity/workspaceHooks';
 import Button from '../Button/Button';
 import Panel from '../Panel/Panel';
 import styles from '../RequireBoardAuth/RequireBoardAuth.module.css';
 
-export default function RequireAccount({ children, member = false, review = false }) {
+export default function RequireAccount({ children, member = false, review = false, strong = false, capabilities }) {
   const auth = useAuth();
   const { t, message } = useIdentityCopy();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canReview = auth.account?.permissions.some(({ permission, operation, scope }) =>
     permission === 'identity.verification.review' && operation === 'review' && scope === 'student_verification');
-  const needsMfa = review && auth.account?.review_mfa_required;
+  const canAccess = !capabilities || capabilities.some((capability) => hasScope(auth.account, capability));
+  const needsMfa = auth.phase === 'active' && (
+    (review && auth.account?.review_mfa_required) || ((strong || (capabilities && !canAccess)) && auth.assurance !== 'aal2')
+  );
 
-  if (auth.phase === 'active' && (!member || auth.account.active_membership) && (!review || canReview)) {
-    return <Fragment key={auth.user.id}>{children}</Fragment>;
+  if (auth.phase === 'active' && (!member || auth.account.active_membership) && (!review || canReview)
+    && canAccess && (!strong || auth.assurance === 'aal2')) {
+    return <Fragment key={`${auth.subject}:${auth.user.id}`}>{children}</Fragment>;
   }
   if (auth.phase === 'loading') return <p role="status">{t.busy}</p>;
 
@@ -44,6 +49,7 @@ export default function RequireAccount({ children, member = false, review = fals
       {auth.phase === 'recovery' && <Button href="#/reinitialiser-mot-de-passe">{t.reset}</Button>}
       {auth.phase === 'blocked' && <Button onClick={() => run(auth.reload)} disabled={busy}>{t.retry}</Button>}
       {auth.phase === 'active' && <Button href="#/membre/profil">{t.profile}</Button>}
+      {auth.phase === 'active' && member && !auth.account.active_membership && <Button href="#/membre/adhesion">{t.member}</Button>}
       {['active', 'blocked', 'recovery'].includes(auth.phase) && <Button variant="secondary"
         onClick={() => run(auth.logout)} disabled={busy}>{t.logout}</Button>}
       <Button href="#/" variant="secondary">{t.home}</Button>

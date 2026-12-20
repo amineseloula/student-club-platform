@@ -93,7 +93,7 @@
   background-color: transparent;
   border: none;
   width: 100%;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: all var(--transition-fast);
   position: relative;
@@ -137,7 +137,8 @@
 
 .navLabel {
   flex: 1;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .badgeCircle {

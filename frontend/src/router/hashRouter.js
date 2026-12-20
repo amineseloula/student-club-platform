@@ -30,8 +30,12 @@ export function matchRoute(routes, path) {
     const params = {};
     const isMatch = routeParts.every((part, i) => {
       if (part.startsWith(':')) {
-        params[part.slice(1)] = decodeURIComponent(pathParts[i]);
-        return true;
+        try {
+          params[part.slice(1)] = decodeURIComponent(pathParts[i]);
+          return true;
+        } catch {
+          return false;
+        }
       }
       return part === pathParts[i];
     });

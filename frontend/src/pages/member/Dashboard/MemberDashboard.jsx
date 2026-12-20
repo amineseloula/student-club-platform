@@ -2,20 +2,27 @@ import styles from './MemberDashboard.module.css';
 import lacDashboard from '../../../assets/member/lac-noir-dashboard.jpg';
 import lacThumb from '../../../assets/member/lac-noir-thumb.jpg';
 import volleyThumb from '../../../assets/member/volleyball-thumb.jpg';
+import { useAuth } from '../../../context/useAuth';
+import { useIdentityCopy } from '../../../context/useIdentityCopy';
+import { workspaceCopy } from '../../Identity/workspaceCopy';
 
 export default function MemberDashboard() {
+  const { user, account } = useAuth();
+  const { language, t } = useIdentityCopy();
+  const copy = workspaceCopy(language);
+  const dues = account.dues_satisfied === true ? copy.covered : account.dues_satisfied === false ? copy.uncovered : copy.coverageUnknown;
   return (
     <div className={styles.container}>
       {/* ── Page Greeting ── */}
       <section className={styles.greetingSection}>
-        <h1 className={styles.greetingTitle}>Bonjour Amine !</h1>
+        <h1 className={styles.greetingTitle}><bdi>{user.name}</bdi></h1>
         <p className={styles.greetingSub}>Prêt pour une nouvelle aventure avec le LDC ?</p>
       </section>
 
       {/* ── Hero Banner ── */}
       <section className={styles.heroBanner}>
         <div className={styles.heroContent}>
-          <span className={styles.heroBadge}>MEMBRE ACTIF · 2025</span>
+          <span className={styles.heroBadge}>{t.memberActive}</span>
           <h2 className={styles.heroTitle}>Ton prochain départ approche.</h2>
           <p className={styles.heroSubtitle}>Sortie Lac Noir · Samedi 26 avril à 06:30</p>
           
@@ -68,9 +75,9 @@ export default function MemberDashboard() {
         </div>
 
         <div className={styles.statCard}>
-          <span className={styles.statLabel}>Statut cotisation</span>
-          <span className={`${styles.statValue} ${styles.statValueSuccess}`}>Payée</span>
-          <span className={styles.statSub}>1 500 DZD · 2025</span>
+          <span className={styles.statLabel}>{copy.dues}</span>
+          <span className={`${styles.statValue} ${account.dues_satisfied === true ? styles.statValueSuccess : ''}`}>{dues}</span>
+          <a className={styles.statSub} href="#/membre/adhesion">{copy.membership}</a>
         </div>
       </section>
 

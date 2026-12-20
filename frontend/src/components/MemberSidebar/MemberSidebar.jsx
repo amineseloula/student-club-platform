@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
+import { workspaceCopy } from '../../pages/Identity/workspaceCopy';
+import Icon from '../Icon/Icon';
 import styles from './MemberSidebar.module.css';
 import ldcLogo from '../../assets/member/ldc-logo.png';
 
@@ -76,24 +78,25 @@ const MEMBER_NAV_ITEMS = [
   }
 ];
 
-const MEMBER_STATUS_CARD = {
-  title: 'Carte membre 2025',
-  status: "Active jusqu'au 30 juin",
-  progress: 65,
-};
-
 export default function MemberSidebar({
   activePage,
   isMobileOpen,
   onCloseMobile,
-  navItems = MEMBER_NAV_ITEMS,
+  navItems,
   sectionTitle = 'Espace Membre',
-  statusCard = MEMBER_STATUS_CARD,
+  statusCard,
   memberSpaceLabel = 'Mon espace membre',
   logoutLabel,
 }) {
   const { logout, account } = useAuth();
-  const { t, message } = useIdentityCopy();
+  const { t, message, language } = useIdentityCopy();
+  const copy = workspaceCopy(language);
+  const items = navItems || [...MEMBER_NAV_ITEMS,
+    { id: 'membership', label: copy.membership, href: '#/membre/adhesion', icon: <Icon name="file" /> },
+    { id: 'governance', label: copy.governance, href: '#/membre/gouvernance', icon: <Icon name="users" /> },
+    { id: 'account', label: copy.privacy, href: '#/membre/compte', icon: <Icon name="lock" /> },
+  ];
+  const standing = statusCard || { title: t.member, status: account?.active_membership ? t.memberActive : t.memberInactive };
   const [error, setError] = useState('');
 
   async function signOut() {
@@ -124,7 +127,7 @@ export default function MemberSidebar({
         <div className={styles.sectionTitle}>{sectionTitle}</div>
 
         <ul className={styles.navList}>
-          {navItems.map((item) => {
+          {items.map((item) => {
             const isActive = activePage === item.id;
             return (
               <li key={item.id} className={styles.navItem}>
@@ -146,12 +149,12 @@ export default function MemberSidebar({
 
       <div className={styles.bottomSection}>
         <div className={styles.membershipCard}>
-          <div className={styles.membershipTitle}>{statusCard.title}</div>
-          <div className={styles.membershipStatus}>{statusCard.status}</div>
-          {typeof statusCard.progress === 'number' && <div className={styles.progressBarTrack}>
+          <div className={styles.membershipTitle}>{standing.title}</div>
+          <div className={styles.membershipStatus}>{standing.status}</div>
+          {typeof standing.progress === 'number' && <div className={styles.progressBarTrack}>
             <div
               className={styles.progressBarFill}
-              style={{ width: `${statusCard.progress}%` }}
+              style={{ width: `${standing.progress}%` }}
             />
           </div>}
         </div>

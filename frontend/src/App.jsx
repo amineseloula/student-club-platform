@@ -25,9 +25,6 @@ import EventFormPage from './pages/board/EventForm/EventFormPage';
 import EventManagePage from './pages/board/EventManage/EventManagePage';
 import AnnouncementsListPage from './pages/board/AnnouncementsList/AnnouncementsListPage';
 import AnnouncementFormPage from './pages/board/AnnouncementForm/AnnouncementFormPage';
-import MembersListPage from './pages/board/MembersList/MembersListPage';
-import MemberDetailPage from './pages/board/MemberDetail/MemberDetailPage';
-import ApplicationsPage from './pages/board/Applications/ApplicationsPage';
 import BudgetPage from './pages/board/Budget/BudgetPage';
 import ContactMessagesPage from './pages/board/ContactMessages/ContactMessagesPage';
 import MemberLayout from './components/MemberLayout/MemberLayout';
@@ -46,6 +43,10 @@ import RegistrationConfirmedPage from './pages/member/RegistrationConfirmed/Regi
 import AdminApp from './admin/App';
 import AuthPage from './pages/Auth/AuthPage';
 import { BoardVerificationPage, StudentVerificationPage } from './pages/Identity/VerificationPages';
+import { CalendarPage, MembershipPage, MembershipReviewPage } from './pages/Identity/MembershipWorkspace';
+import { GovernancePage, StrongAuthenticationPage } from './pages/Identity/GovernanceWorkspace';
+import { AccountPage, LifecyclePage, PrivacyReviewPage } from './pages/Identity/AccountWorkspace';
+import { scopes } from './pages/Identity/workspaceHooks';
 import StatusPage from './pages/Status/StatusPage';
 
 const MEMBER_PAGES_WITH_LAYOUT = new Set([
@@ -95,6 +96,10 @@ const ROUTES = [
   { path: '/membre/notifications', type: 'member', activePage: 'notifications', breadcrumbTitle: 'Notifications', component: NotificationsPage },
   { path: '/membre/profil', type: 'member', activePage: 'profile', breadcrumbTitle: 'Mon profil', component: ProfilePage },
   { path: '/membre/verification', type: 'studentVerification' },
+  { path: '/membre/adhesion', type: 'identity', component: MembershipPage },
+  { path: '/membre/compte', type: 'identity', component: AccountPage },
+  { path: '/membre/gouvernance', type: 'identity', component: GovernancePage },
+  { path: '/membre/authentification-forte', type: 'identity', component: StrongAuthenticationPage },
   { path: '/membre/parametres', type: 'member', activePage: 'settings', breadcrumbTitle: 'Paramètres', component: SettingsPage },
 
   // Board Administration (Protected)
@@ -106,9 +111,14 @@ const ROUTES = [
   { path: '/bureau/annonces', type: 'board', activePage: 'announcements', breadcrumbTitle: 'Announcements', component: AnnouncementsListPage },
   { path: '/bureau/annonces/nouvelle', type: 'board', activePage: 'announcements', breadcrumbTitle: 'New announcement', component: AnnouncementFormPage },
   { path: '/bureau/annonces/:id/modifier', type: 'board', activePage: 'announcements', breadcrumbTitle: 'Edit announcement', component: AnnouncementFormPage },
-  { path: '/bureau/membres', type: 'board', activePage: 'members', breadcrumbTitle: 'Members', component: MembersListPage },
-  { path: '/bureau/membres/:id', type: 'board', activePage: 'members', breadcrumbTitle: 'Member profile', component: MemberDetailPage },
-  { path: '/bureau/candidatures', type: 'board', activePage: 'applications', breadcrumbTitle: 'Applications', component: ApplicationsPage },
+  { path: '/bureau/membres', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
+  { path: '/bureau/membres/:id', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
+  { path: '/bureau/candidatures', type: 'identity', capabilities: [scopes.membership], component: MembershipReviewPage },
+  { path: '/bureau/calendrier', type: 'identity', capabilities: [scopes.calendar], component: CalendarPage },
+  { path: '/bureau/gouvernance', type: 'identity', capabilities: [scopes.roles, scopes.succession, scopes.audit], component: GovernancePage },
+  { path: '/bureau/confidentialite', type: 'identity', capabilities: [scopes.privacy], component: PrivacyReviewPage },
+  { path: '/bureau/comptes', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
+  { path: '/bureau/comptes/:id', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
   { path: '/bureau/budget', type: 'board', activePage: 'budget', breadcrumbTitle: 'Budget', component: BudgetPage },
   { path: '/bureau/messages', type: 'board', activePage: 'messages', breadcrumbTitle: 'Contact messages', component: ContactMessagesPage },
   { path: '/bureau/verifications', type: 'boardVerification' },
@@ -194,6 +204,11 @@ function AppContent() {
     screen = <RequireAccount><StudentVerificationPage /></RequireAccount>;
   } else if (matched.route.type === 'boardVerification') {
     screen = <RequireAccount review><BoardVerificationPage /></RequireAccount>;
+  } else if (matched.route.type === 'identity') {
+    const PageComponent = matched.route.component;
+    screen = <RequireAccount capabilities={matched.route.capabilities}>
+      <PageComponent key={normalizedPath} params={matched.params} />
+    </RequireAccount>;
   } else if (matched.route.type === 'board') {
     const BoardPageComponent = matched.route.component;
     screen = (
