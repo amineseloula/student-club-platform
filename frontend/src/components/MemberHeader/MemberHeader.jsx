@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import { useAuth } from '../../context/useAuth';
+import { useIdentityCopy } from '../../context/useIdentityCopy';
 import styles from './MemberHeader.module.css';
 
 // Arabic is written right-to-left, so the whole page direction changes with the language.
@@ -15,17 +15,11 @@ export default function MemberHeader({
   roleBadge = 'Membre',
   roleBadgeTone = 'success', // 'success' (green) or 'info' (blue)
   userRole = 'Membre',
-  defaultLang = 'FR',
   userName,
 }) {
-  const [activeLang, setActiveLang] = useState(defaultLang);
   const { user } = useAuth();
+  const { language } = useIdentityCopy();
   const displayName = userName || user?.name || 'LDC';
-
-  const handleLangChange = (lang) => {
-    setActiveLang(lang);
-    applyPageLanguage(lang);
-  };
 
   return (
     <header className={styles.header}>
@@ -60,8 +54,9 @@ export default function MemberHeader({
             <button
               key={lang}
               type="button"
-              className={`${styles.langBtn} ${activeLang === lang ? styles.langBtnActive : ''}`}
-              onClick={() => handleLangChange(lang)}
+              className={`${styles.langBtn} ${language === lang.toLowerCase() ? styles.langBtnActive : ''}`}
+              aria-pressed={language === lang.toLowerCase()}
+              onClick={() => applyPageLanguage(lang)}
             >
               {lang}
             </button>

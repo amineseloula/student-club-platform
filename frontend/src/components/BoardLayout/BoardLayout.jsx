@@ -1,17 +1,14 @@
 import MemberLayout from '../MemberLayout/MemberLayout';
 import Icon from '../Icon/Icon';
+import { useAuth } from '../../context/useAuth';
+import { useIdentityCopy } from '../../context/useIdentityCopy';
+import { workspaceCopy } from '../../pages/Identity/workspaceCopy';
+import { hasScope, scopes } from '../../pages/Identity/workspaceHooks';
 
-/*
- * Board area menu.
- * The hrefs are temporary hash links until the team adds a router.
- * TODO: replace the hard-coded Applications badge with the real count from the API.
- */
 const BOARD_NAV_ITEMS = [
   { id: 'overview',      label: 'Overview',         href: '#/bureau',               icon: <Icon name="home" /> },
   { id: 'events',        label: 'Events',           href: '#/bureau/evenements',    icon: <Icon name="calendar" /> },
   { id: 'announcements', label: 'Announcements',    href: '#/bureau/annonces',      icon: <Icon name="megaphone" /> },
-  { id: 'members',       label: 'Members',          href: '#/bureau/membres',       icon: <Icon name="users" /> },
-  { id: 'applications',  label: 'Applications',     href: '#/bureau/candidatures',  icon: <Icon name="file" />, badge: '7' },
   { id: 'budget',        label: 'Budget',           href: '#/bureau/budget',        icon: <Icon name="wallet" /> },
   { id: 'messages',      label: 'Contact messages', href: '#/bureau/messages',      icon: <Icon name="bell" /> },
   { id: 'news',          label: 'Site news',        href: '#/bureau/actualites',    icon: <Icon name="pencil" /> },
@@ -23,9 +20,8 @@ const BOARD_SIDEBAR = {
   navItems: BOARD_NAV_ITEMS,
   sectionTitle: 'Board Space',
   statusCard: {
-    title: 'Term 2024–2025',
-    status: 'Board · access granted',
-    progress: 85,
+    title: 'LDC',
+    status: 'Account access',
   },
   memberSpaceLabel: 'My member space',
   logoutLabel: 'Log out',
@@ -35,16 +31,34 @@ const BOARD_HEADER = {
   roleBadge: 'Board',
   roleBadgeTone: 'info',
   userRole: 'Board',
-  defaultLang: 'EN',
 };
 
-export default function BoardLayout({ activePage = 'overview', breadcrumbTitle = 'Overview', statusCard, children }) {
+export default function BoardLayout({ activePage = 'overview', breadcrumbTitle = 'Overview', statusCard, headerProps, children }) {
+  const { account } = useAuth();
+  const { language, t } = useIdentityCopy();
+  const copy = workspaceCopy(language);
+  const actions = [
+    [scopes.membership, 'applications', copy.applications, 'candidatures', 'file'],
+    [scopes.calendar, 'calendar', copy.calendar, 'calendrier', 'calendar'],
+    [scopes.accounts, 'accounts', copy.lifecycle, 'comptes', 'users'],
+    [scopes.privacy, 'privacy', copy.privacyQueue, 'confidentialite', 'file'],
+  ];
+  const navItems = [...BOARD_NAV_ITEMS];
+  if (account?.review_mfa_required || account?.permissions?.some((item) => item.permission === 'identity.verification.review')) {
+    navItems.push({ id: 'verifications', label: t.review, href: '#/bureau/verifications', icon: <Icon name="file" /> });
+  }
+  for (const [scope, id, label, route, icon] of actions) {
+    if (hasScope(account, scope)) navItems.push({ id, label, href: `#/bureau/${route}`, icon: <Icon name={icon} /> });
+  }
+  if ([scopes.roles, scopes.succession, scopes.audit].some((scope) => hasScope(account, scope))) {
+    navItems.push({ id: 'governance', label: copy.governance, href: '#/bureau/gouvernance', icon: <Icon name="users" /> });
+  }
   return (
     <MemberLayout
       activePage={activePage}
       breadcrumbTitle={breadcrumbTitle}
-      sidebarProps={statusCard ? { ...BOARD_SIDEBAR, statusCard } : BOARD_SIDEBAR}
-      headerProps={BOARD_HEADER}
+      sidebarProps={{ ...BOARD_SIDEBAR, navItems, statusCard: statusCard || BOARD_SIDEBAR.statusCard }}
+      headerProps={{ ...BOARD_HEADER, ...headerProps }}
     >
       {children}
     </MemberLayout>

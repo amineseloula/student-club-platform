@@ -35,6 +35,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True, help="Native PostgreSQL bin directory")
     parser.add_argument("--case", help="Restrict pytest to a case expression")
+    parser.add_argument(
+        "--identity-browser",
+        action="store_true",
+        help="Run Package A browser tests against the disposable API",
+    )
     upgrade = parser.add_mutually_exclusive_group()
     upgrade.add_argument(
         "--upgrade",
@@ -53,6 +58,8 @@ def main():
         help="Run Package A component tests on 019 with disposable finance doubles",
     )
     args = parser.parse_args()
+    if args.identity_browser and (args.case or args.membership_contract_stubs):
+        parser.error("Browser integration requires the complete schema and its own test selection")
     if os.name != "nt":
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
@@ -231,13 +238,18 @@ def main():
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")
+                test_driver = (
+                    "import sys, runpy; sys.path.insert(0, 'tests'); runpy.run_path('tests/run_identity_browser.py', run_name='__main__')"
+                    if args.identity_browser
+                    else "import asyncio, sys, pytest; asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()); "
+                    "raise SystemExit(pytest.main(sys.argv[1:]))"
+                )
                 subprocess.run(
                     [
                         sys.executable,
                         "-B",
                         "-c",
-                        "import asyncio, sys, pytest; asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()); "
-                        "raise SystemExit(pytest.main(sys.argv[1:]))",
+                        test_driver,
                         "-q",
                         "-p",
                         "no:cacheprovider",
@@ -245,7 +257,7 @@ def main():
                     ],
                     cwd=ROOT / "backend",
                     env=test_env,
-                    timeout=150,
+                    timeout=240 if args.identity_browser else 150,
                     check=True,
                 )
             finally:

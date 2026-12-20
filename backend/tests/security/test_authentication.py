@@ -43,12 +43,18 @@ async def test_missing_and_malformed_tokens(auth, headers):
         {"role": "service_role"},
         {"sub": "invalid"},
         {"is_anonymous": True},
-        {"nbf": int(time.time()) + 100},
     ],
 )
 async def test_invalid_claims(auth, provider, extra):
     with pytest.raises(ApiError) as denied:
         await auth.authenticate(header(provider.state.token(extra=extra)))
+    assert denied.value.status == 401
+
+
+async def test_token_not_yet_valid(auth, provider):
+    token = provider.state.token(extra={"nbf": int(time.time()) + 100})
+    with pytest.raises(ApiError) as denied:
+        await auth.authenticate(header(token))
     assert denied.value.status == 401
 
 

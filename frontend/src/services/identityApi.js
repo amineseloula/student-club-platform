@@ -1,3 +1,5 @@
+import { createPackageAApi, publicLeadership } from './packageAApi';
+
 export class IdentityError extends Error {
   constructor(code, status) {
     super(code);
@@ -6,12 +8,13 @@ export class IdentityError extends Error {
   }
 }
 
-export function createIdentityApi(auth, baseUrl = '', fetcher = globalThis.fetch) {
+export function createIdentityApi(auth, baseUrl = '', fetcher = globalThis.fetch, boundSubject = null) {
   const request = async (path, options = {}) => {
     if (!auth) throw new IdentityError('configuration');
     const { data, error } = await auth.getSession();
     if (error) throw new IdentityError(error.status >= 500 || error.status === 0 ? 'unavailable' : 'unauthenticated');
-    if (!data.session || (options.subject && options.subject !== data.session.user.id)) {
+    const subject = options.subject || boundSubject;
+    if (!data.session || (subject && subject !== data.session.user.id)) {
       throw new IdentityError('unauthenticated', 401);
     }
 
@@ -52,6 +55,12 @@ export function createIdentityApi(auth, baseUrl = '', fetcher = globalThis.fetch
   };
 
   return {
+    forSubject: (subject) => createIdentityApi(auth, baseUrl, fetcher, subject),
+    packageA: (subject) => createPackageAApi((path, options) => {
+      if (!subject) throw new IdentityError('unauthenticated', 401);
+      return request(path, { ...options, subject });
+    }),
+    publicLeadership: (signal) => publicLeadership(baseUrl, signal),
     onboard: (subject) => request('/me/onboarding', { method: 'POST', subject }),
     account: (subject) => request('/me/account', { subject }),
     profile: (signal) => request('/me/profile', { signal }),

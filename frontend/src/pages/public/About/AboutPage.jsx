@@ -1,5 +1,6 @@
 import aboutCampfire from '../../../assets/home/about-campfire.jpg';
-import { ABOUT_PILLARS, EXECUTIVE_COMMITTEE } from '../../../mocks/publicData';
+import { ABOUT_PILLARS } from '../../../mocks/publicData';
+import PublicLeadership from '../../Identity/PublicLeadership';
 import styles from './AboutPage.module.css';
 
 function PillarIcon({ type }) {
@@ -188,21 +189,8 @@ export default function AboutPage() {
             </p>
           </div>
 
-          <div className={styles.teamGrid}>
-            {EXECUTIVE_COMMITTEE.map((member) => (
-              <article key={member.name} className={styles.teamCard}>
-                <div
-                  className={styles.avatar}
-                  style={{ backgroundColor: member.color, color: member.textColor }}
-                  aria-hidden="true"
-                >
-                  {member.initials}
-                </div>
-                <h3 className={styles.memberName}>{member.name}</h3>
-                <p className={styles.memberRole}>{member.role}</p>
-              </article>
-            ))}
-          </div>
+          <PublicLeadership className={styles.teamGrid} cardClass={styles.teamCard} avatarClass={styles.avatar}
+            nameClass={styles.memberName} roleClass={styles.memberRole} />
         </div>
       </section>
     </div>

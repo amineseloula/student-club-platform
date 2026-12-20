@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import MemberLayout from '../../../components/MemberLayout/MemberLayout';
 import { useAuth } from '../../../context/useAuth';
 import { useIdentityCopy } from '../../../context/useIdentityCopy';
+import { workspaceCopy } from '../../Identity/workspaceCopy';
 import styles from './ProfilePage.module.css';
 
 export default function ProfilePage() {
   const { api, account, user, reload } = useAuth();
-  const { t, message } = useIdentityCopy();
+  const { t, message, language } = useIdentityCopy();
+  const copy = workspaceCopy(language);
   const [profile, setProfile] = useState(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -95,7 +97,8 @@ export default function ProfilePage() {
             {account.permissions.some(({ permission }) => permission === 'identity.verification.review') || account.review_mfa_required
               ? <a href="#/bureau/verifications">{t.review}</a> : null}
           </div>
-          <div className={styles.statCard}><h2>{t.member}</h2><p>{membership}</p></div>
+          <div className={styles.statCard}><h2>{t.member}</h2><p>{membership}</p><a href="#/membre/adhesion">{copy.membership}</a></div>
+          <div className={styles.statCard}><a href="#/membre/compte">{copy.privacy}</a></div>
         </aside>
       </div>}
       {saved && <div className={styles.toast} role="status">{t.saved}</div>}

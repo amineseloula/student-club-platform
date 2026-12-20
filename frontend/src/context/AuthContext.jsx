@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authService, identityApi } from '../services/authService';
 import { IdentityError } from '../services/identityApi';
 import { AuthContext } from './useAuth';
 
-const signedOut = { phase: 'signedOut', account: null, user: null, error: null };
+const signedOut = { phase: 'signedOut', account: null, user: null, subject: null, assurance: null, error: null };
 
 export function AuthProvider({ children, service = authService, api = identityApi }) {
   const [state, setState] = useState({ ...signedOut, phase: 'loading' });
@@ -30,10 +30,13 @@ export function AuthProvider({ children, service = authService, api = identityAp
       // A confirmation delivered while the application was closed can leave a verified but unbound session.
       const current = account.availability === 'unbound' && !bind ? await api.onboard(subject) : account;
       const active = current.availability === 'active';
+      const assurance = active && service.assurance ? await service.assurance().catch(() => null) : null;
       const value = {
         account: current,
         phase: active ? 'active' : 'blocked',
         user: active ? { id: current.person_id, name: session.user.email, email: session.user.email } : null,
+        subject: active ? subject : null,
+        assurance,
         error: null,
       };
       apply(value);
@@ -98,10 +101,11 @@ export function AuthProvider({ children, service = authService, api = identityAp
     await resolveSession(null);
   };
 
+  const scopedApi = useMemo(() => state.subject && api.forSubject ? api.forSubject(state.subject) : api, [api, state.subject]);
   const value = {
     ...state,
     callback,
-    api,
+    api: scopedApi,
     isAuthenticated: state.phase === 'active',
     isBoardMember: Boolean(state.account?.management_available),
     login,

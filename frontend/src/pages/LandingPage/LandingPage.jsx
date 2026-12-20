@@ -6,6 +6,7 @@ import EventCard from '../../components/EventCard/EventCard';
 import NewsCard from '../../components/NewsCard/NewsCard';
 import GalleryLightbox from '../../components/GalleryLightbox/GalleryLightbox';
 import { navigate } from '../../router/hashRouter';
+import PublicLeadership from '../Identity/PublicLeadership';
 
 import clubLogo from '../../assets/logo.jpg';
 import lacLg from '../../assets/member/lac-lg.jpg';
@@ -147,37 +148,6 @@ const GALLERY_ITEMS = [
     caption: 'Lac Noir, 2024',
     location: 'Massif de l’Akfadou',
     tiltClass: 'polaroidFive',
-  },
-];
-
-const EXECUTIVE_TEAM = [
-  {
-    initials: 'AM',
-    name: 'Amine Meziane',
-    role: 'Président',
-    color: '#398D5D',
-    textColor: '#ffffff',
-  },
-  {
-    initials: 'YA',
-    name: 'Yasmine Amrani',
-    role: 'Vice-présidente',
-    color: '#E94B32',
-    textColor: '#ffffff',
-  },
-  {
-    initials: 'LN',
-    name: 'Lina Nouri',
-    role: 'Secrétaire générale',
-    color: '#4A90C2',
-    textColor: '#ffffff',
-  },
-  {
-    initials: 'RS',
-    name: 'Riad Saadi',
-    role: 'Trésorier & Logistique',
-    color: '#F5B800',
-    textColor: '#203B4D',
   },
 ];
 
@@ -496,21 +466,8 @@ export default function LandingPage({ onLoginClick, onJoinClick }) {
               </h2>
             </div>
 
-            <div className={styles.teamGrid}>
-              {EXECUTIVE_TEAM.map((member) => (
-                <article key={member.name} className={styles.teamMember}>
-                  <div
-                    className={styles.avatarCircle}
-                    style={{ backgroundColor: member.color, color: member.textColor }}
-                    aria-hidden="true"
-                  >
-                    {member.initials}
-                  </div>
-                  <h3 className={styles.memberName}>{member.name}</h3>
-                  <p className={styles.memberRole}>{member.role}</p>
-                </article>
-              ))}
-            </div>
+            <PublicLeadership className={styles.teamGrid} cardClass={styles.teamMember} avatarClass={styles.avatarCircle}
+              nameClass={styles.memberName} roleClass={styles.memberRole} />
           </div>
         </section>
 
