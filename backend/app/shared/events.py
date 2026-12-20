@@ -16,6 +16,12 @@ class EventName(StrEnum):
     ROLE_REVOKED = "role.revoked"
     SUCCESSION_INSTALLED = "succession.installed"
     SUCCESSION_CLOSED = "succession.closed"
+    ACCOUNT_SUSPENDED = "account.suspended"
+    ACCOUNT_REACTIVATED = "account.reactivated"
+    ACCOUNT_REVOKED = "account.revoked"
+    PRIVACY_REQUEST_SUBMITTED = "privacy_request.submitted"
+    PRIVACY_REQUEST_WITHDRAWN = "privacy_request.withdrawn"
+    PRIVACY_REQUEST_DECIDED = "privacy_request.decided"
     REGISTRATION_CONFIRMED = "registration.confirmed"
     RESERVATION_EXPIRED = "reservation.expired"
     PAYMENT_VERIFIED = "payment.verified"
@@ -33,6 +39,12 @@ OWNERS = {
     EventName.ROLE_REVOKED: "identity",
     EventName.SUCCESSION_INSTALLED: "identity",
     EventName.SUCCESSION_CLOSED: "identity",
+    EventName.ACCOUNT_SUSPENDED: "identity",
+    EventName.ACCOUNT_REACTIVATED: "identity",
+    EventName.ACCOUNT_REVOKED: "identity",
+    EventName.PRIVACY_REQUEST_SUBMITTED: "identity",
+    EventName.PRIVACY_REQUEST_WITHDRAWN: "identity",
+    EventName.PRIVACY_REQUEST_DECIDED: "identity",
     EventName.REGISTRATION_CONFIRMED: "events",
     EventName.RESERVATION_EXPIRED: "events",
     EventName.PAYMENT_VERIFIED: "finance",
