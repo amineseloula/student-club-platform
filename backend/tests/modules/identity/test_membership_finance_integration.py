@@ -12,6 +12,8 @@ from app.modules.finance.schemas import Assessment
 from app.modules.finance.service import FinanceService
 from app.shared.events import DomainEventV1, EventName
 
+from .test_account_and_student_verification import decide as decide_identifier
+from .test_account_and_student_verification import submit as submit_identifier
 from .test_membership_lifecycle import CURRENT, confirmed, decision, review, submit
 
 pytestmark = pytest.mark.postgres
@@ -102,6 +104,34 @@ async def test_concurrent_membership_approval_replays_the_authoritative_charge(a
             {"instant": charge.assessed_at - timedelta(microseconds=1)},
         ):
             assert await conn.scalar(assess, scope | {"instant": charge.assessed_at} | mismatch) is None
+
+    # Reuse of an exact historical identifier cannot reassign a term or the associated fee.
+    before = (await api("GET", "me/membership/terms", 316)).json()["items"]
+    assert before[0]["id"] == str(term)
+    former_text = "membership-student-316"
+    correction = await submit_identifier(api, 316, "00316")
+    assert correction.status_code == 200, correction.text
+    assert (await decide_identifier(api, correction.json()["id"])).status_code == 200
+
+    assert (await api("POST", "me/onboarding", 416)).status_code == 200
+    later = await submit_identifier(api, 416, former_text)
+    assert later.status_code == 200, later.text
+    assert (await decide_identifier(api, later.json()["id"])).status_code == 200
+    history = (await api("GET", "me/student-identifiers", 316)).json()["items"]
+    reassigned = (await api("GET", "me/student-identifiers", 416)).json()["items"][0]
+    assert [item["identifier"] for item in history] == ["00316", former_text]
+    assert datetime.fromisoformat(reassigned["valid_from"]) >= datetime.fromisoformat(
+        history[1]["valid_until"]
+    )
+    assert (await api("GET", "me/membership/terms", 316)).json()["items"] == before
+    assert (await api("GET", "me/membership/terms", 416)).json()["items"] == []
+    async with catalog.connect() as conn:
+        assert await conn.scalar(coverage, scope | {"instant": charge.assessed_at}) is False
+        new_person = (await api("GET", "me/account", 416)).json()["person_id"]
+        assert (
+            await conn.scalar(coverage, scope | {"instant": charge.assessed_at, "person": UUID(new_person)})
+            is None
+        )
 
 
 async def test_finance_bridge_grants_are_scoped(target):

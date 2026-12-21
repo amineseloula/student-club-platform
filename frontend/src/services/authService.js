@@ -30,6 +30,16 @@ export function createAuthService(auth, browser) {
     return auth;
   };
   const isRecovery = (session) => Boolean(session && browser.localStorage.getItem(RECOVERY_KEY) === session.user.id);
+  async function forMfaSubject(subject, operation) {
+    const checkSubject = async () => {
+      const session = resultOf(await client().getSession()).session;
+      if (!subject || session?.user.id !== subject || isRecovery(session)) throw new IdentityError('unauthenticated');
+    };
+    await checkSubject();
+    const data = resultOf(await operation(client().mfa));
+    await checkSubject();
+    return data;
+  }
   const logout = async () => {
     resultOf(await client().signOut({ scope: 'local' }));
     setRecovery(browser, null);
@@ -99,11 +109,24 @@ export function createAuthService(auth, browser) {
       await logout();
     },
     logout,
-    async verifyMfa(code) {
-      const { totp } = resultOf(await client().mfa.listFactors());
-      const factor = totp.find((item) => item.status === 'verified');
+    listMfa: async (subject) => {
+      const { all } = await forMfaSubject(subject, (mfa) => mfa.listFactors());
+      return all.filter((factor) => factor.factor_type === 'totp');
+    },
+    enrollMfa: (subject) => forMfaSubject(subject, (mfa) => mfa.enroll({ factorType: 'totp' })),
+    async cancelMfa(subject, factorId) {
+      const { all } = await forMfaSubject(subject, (mfa) => mfa.listFactors());
+      if (!all.some((factor) => factor.id === factorId && factor.factor_type === 'totp' && factor.status === 'unverified')) {
+        throw new IdentityError('mfa_unavailable');
+      }
+      await forMfaSubject(subject, (mfa) => mfa.unenroll({ factorId }));
+    },
+    async verifyMfa(subject, code, factorId) {
+      const { all } = await forMfaSubject(subject, (mfa) => mfa.listFactors());
+      const factor = all.find((item) => item.factor_type === 'totp' &&
+        (factorId ? item.id === factorId : item.status === 'verified'));
       if (!factor) throw new IdentityError('mfa_unavailable');
-      resultOf(await client().mfa.challengeAndVerify({ factorId: factor.id, code }));
+      await forMfaSubject(subject, (mfa) => mfa.challengeAndVerify({ factorId: factor.id, code }));
     },
   };
 }

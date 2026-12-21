@@ -23,7 +23,6 @@ import { GalleryManagementPage } from './pages/bureau/GalleryManagementPage';
 import { NewsManagementPage } from './pages/bureau/NewsManagementPage';
 import { SiteContentEditorPage } from './pages/bureau/SiteContentEditorPage';
 import ClubSettingsPage from '../pages/admin/ClubSettingsPage.jsx';
-import ActivityLogPage from '../pages/admin/ActivityLogPage.jsx';
 import AnnualReportPage from '../pages/admin/AnnualReportPage.jsx';
 import { BudgetHistoryPage } from './pages/treasurer/BudgetHistoryPage';
 import { EventBudgetsPage } from './pages/treasurer/EventBudgetsPage';
@@ -129,8 +128,9 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
       window.location.hash = '/membre/profil';
       return;
     }
-    if (page === 'bureau-membres' || page === 'bureau-candidatures') {
-      window.location.hash = page === 'bureau-membres' ? '/bureau/membres' : '/bureau/candidatures';
+    if (page === 'bureau-membres' || page === 'bureau-candidatures' || page === 'journal-activite') {
+      const route = { 'bureau-membres': 'membres', 'bureau-candidatures': 'candidatures', 'journal-activite': 'activite' };
+      window.location.hash = `/bureau/${route[page]}`;
       return;
     }
     if (space && space !== activeSpace) {
@@ -378,7 +378,6 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
           <ClubSettingsPage />
         )}
 
-        {activePage === 'journal-activite' && <ActivityLogPage />}
 
         {activePage === 'rapport-annuel' && <AnnualReportPage />}
 

@@ -16,18 +16,29 @@ INSERT INTO ldc_identity.permission VALUES
     ('roles.manage', 'Manage synthetic roles', 'manage', 'governance_roles'),
     ('succession.manage', 'Manage synthetic succession', 'manage', 'presidential_succession'),
     ('audit.read', 'Read synthetic governance history', 'read', 'governance_history'),
+    ('membership.directory.read', 'Read synthetic membership directory', 'read', 'membership_directory'),
     ('events.manage', 'Manage synthetic events', 'manage', 'event_administration');
 INSERT INTO ldc_identity.role VALUES
     ('synthetic_events', 'Synthetic events coordinator', 'synthetic', true),
+    ('synthetic_workspace_reader', 'Synthetic workspace reader', 'synthetic', true),
     ('synthetic_finance', 'Synthetic finance coordinator', 'synthetic', true),
     ('synthetic_activation_finance', 'Synthetic finance activation check', 'synthetic', true);
 INSERT INTO ldc_identity.role_permission(role_designation, permission_designation, effective_from)
-SELECT 'president', permission, now() FROM (VALUES ('roles.manage'), ('succession.manage'), ('audit.read')) p(permission);
+SELECT 'president', permission, now() FROM (VALUES ('roles.manage'), ('succession.manage'), ('audit.read'),
+    ('membership.directory.read')) p(permission);
 INSERT INTO ldc_identity.role_permission(role_designation, permission_designation, effective_from)
 VALUES ('synthetic_events', 'events.manage', now()), ('synthetic_finance', 'finance.budget', now()),
+    ('synthetic_workspace_reader', 'membership.directory.read', now()),
+    ('synthetic_workspace_reader', 'audit.read', now()),
     ('synthetic_activation_finance', 'finance.budget', now());
 INSERT INTO ldc_identity.governance_delegable_role
-VALUES ('synthetic_events'), ('synthetic_finance'), ('synthetic_activation_finance');
+VALUES ('synthetic_events'), ('synthetic_finance'), ('synthetic_activation_finance'), ('synthetic_workspace_reader');
+
+INSERT INTO ldc_identity.review_policy_edition(review_policy_edition_id, purpose, edition, evidence_rules,
+    terms_version, terms_text, authority_evidence, confirmed_at, requires_additional_evidence)
+VALUES ('00000000-0000-4000-8000-000000003519', 'membership', 'workspace-three',
+    'Reuse synthetic identity verification', 'synthetic-v3-unassigned', 'Synthetic third edition',
+    'Local development policy', now() - interval '1 day', false);
 
 INSERT INTO ldc_identity.leadership_publication(role_grant_id, public_display_name, approved_at, approval_ref)
 SELECT g.role_grant_id, 'Approved Fixture President', now(), 'synthetic publication approval'

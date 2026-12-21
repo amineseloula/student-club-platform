@@ -4,10 +4,11 @@ import LanguageSwitcher from '../../../components/LanguageSwitcher/LanguageSwitc
 import { useAuth } from '../../../context/useAuth';
 import { useIdentityCopy } from '../../../context/useIdentityCopy';
 import { Card, Workspace } from '../../Identity/Workspace';
+import { completionCopy } from '../../Identity/completionCopy';
 
 export default function SettingsPage() {
   const { logout } = useAuth();
-  const { t, message } = useIdentityCopy();
+  const { t, message, language } = useIdentityCopy();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
 
@@ -21,6 +22,7 @@ export default function SettingsPage() {
   return <Workspace activePage="settings" title={t.settings}>
     <Card title={t.interfaceLanguage}><LanguageSwitcher feedback /></Card>
     <Card title={t.account}>
+      <Button href="#/membre/securite">{completionCopy(language).security}</Button>
       <Button variant="secondary" disabled={signingOut} onClick={signOut}>{t.logout}</Button>
       {signOutError && <p role="alert">{message(signOutError)}</p>}
     </Card>

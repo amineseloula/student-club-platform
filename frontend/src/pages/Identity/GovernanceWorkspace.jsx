@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Button from '../../components/Button/Button';
 import { Field, Select, TextInput } from '../../components/Form/Form';
+import { completionCopy } from './completionCopy';
+import { Directory } from './DirectoryJournal';
 import RequireAccount from '../../components/RequireAccount/RequireAccount';
 import { Card, CommandFeedback, Confirmation, Content, ReasonInput, ReferenceInput, Results, Workspace } from './Workspace';
 import { dateLabel, hasScope, scopes, timestamp, useConfirmation, useMutation, usePages, useResource, useWorkspace } from './workspaceHooks';
@@ -12,29 +14,44 @@ function DateField({ name, label, required }) {
   </Field>;
 }
 
+function TargetSearch({ purpose, onSelect }) {
+  const { language } = useWorkspace();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary ref={trigger}>{completionCopy(language).directory}</summary>
+    {open && <Directory purpose={purpose} onSelect={(item) => {
+      onSelect(item.id);
+      setOpen(false);
+      trigger.current.focus();
+    }} />}
+  </details>;
+}
+
 function RoleActions({ roles, refresh }) {
   const { api, auth, copy } = useWorkspace();
+  const [target, setTarget] = useState('');
   const mutation = useMutation(auth.reload);
   const confirmation = useConfirmation();
   const delegable = roles.filter((role) => role.delegable);
   return <Card title={copy.grant}>
-    {delegable.length === 0 ? <p>{copy.none}</p> : <form className={styles.form} onSubmit={(event) => {
+    {delegable.length === 0 ? <p>{copy.none}</p> : <><TargetSearch purpose="role" onSelect={setTarget} /><form className={styles.form} onSubmit={(event) => {
       event.preventDefault();
       const form = event.currentTarget;
       const fields = new FormData(form);
       const body = { person_id: fields.get('person'), role_id: fields.get('role'), reason: fields.get('reason'),
         starts_at: timestamp(fields.get('role-start')), ends_at: timestamp(fields.get('role-end')) };
-      confirmation.confirm(copy.grant, () => mutation.run('grant', body, api.grantRole, () => { form.reset(); refresh(); }),
+      confirmation.confirm(copy.grant, () => mutation.run('grant', body, api.grantRole, () => { form.reset(); setTarget(''); refresh(); }),
         undefined, event.nativeEvent.submitter);
     }}>
-      <ReferenceInput label={copy.subjectRef} id="role-person" name="person" />
+      <ReferenceInput label={copy.subjectRef} id="role-person" name="person" value={target} onChange={(event) => setTarget(event.target.value)} />
       <Field label={copy.role} htmlFor="role-id" required><Select id="role-id" name="role" required defaultValue=""
         options={[{ value: '', label: copy.select }, ...delegable.map((role) => ({ value: role.id, label: role.title }))]} /></Field>
       <div className={styles.grid}><DateField name="role-start" label={copy.from} /><DateField name="role-end" label={copy.until} /></div>
       <p>{copy.localTime}</p>
       <ReasonInput id="grant-reason" label={copy.reason} />
       <Button type="submit" disabled={mutation.busy}>{copy.grant}</Button>
-    </form>}
+    </form></>}
     <CommandFeedback mutation={mutation} /><Confirmation confirmation={confirmation} />
   </Card>;
 }
@@ -65,9 +82,10 @@ function GrantItem({ grant, roles, revoke, refresh }) {
 
 function Nomination({ onCreated }) {
   const { api, auth, copy } = useWorkspace();
+  const [target, setTarget] = useState('');
   const mutation = useMutation(auth.reload);
   const confirmation = useConfirmation();
-  return <Card title={copy.nominate}><form className={styles.form} onSubmit={(event) => {
+  return <Card title={copy.nominate}><TargetSearch purpose="nomination" onSelect={setTarget} /><form className={styles.form} onSubmit={(event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
@@ -75,10 +93,10 @@ function Nomination({ onCreated }) {
       starts_at: timestamp(fields.get('mandate-start')), ends_at: timestamp(fields.get('mandate-end')),
       offer_expires: timestamp(fields.get('offer-cutoff')) };
     confirmation.confirm(copy.nominate, () => mutation.run('succession.nominate', body, api.nomination, (created) => {
-      form.reset(); onCreated(created);
+      form.reset(); setTarget(''); onCreated(created);
     }), undefined, event.nativeEvent.submitter);
   }}>
-    <ReferenceInput id="nominee" label={copy.subjectRef} name="person" />
+    <ReferenceInput id="nominee" label={copy.subjectRef} name="person" value={target} onChange={(event) => setTarget(event.target.value)} />
     <div className={styles.grid}>
       <DateField name="mandate-start" label={copy.from} required />
       <DateField name="mandate-end" label={copy.until} required />
@@ -92,6 +110,7 @@ function Nomination({ onCreated }) {
 
 function SuccessionDetails({ item, refresh }) {
   const { api, auth, copy, language } = useWorkspace();
+  const labels = completionCopy(language);
   const [now, setNow] = useState(() => Date.now());
   const [copyStatus, setCopyStatus] = useState('');
   const [declining, setDeclining] = useState(false);
@@ -105,13 +124,16 @@ function SuccessionDetails({ item, refresh }) {
   const open = Date.parse(item.starts_at) <= now && now < Date.parse(item.offer_expires);
   const canRespond = item.status === 'pending' && nominee && now < Date.parse(item.offer_expires);
   const accepted = item.status === 'accepted';
-  const canInstall = !nominee && item.confirmed_at && hasScope(auth.account, scopes.succession);
+  const canInstall = !nominee && item.confirmed_at && (item.current_operator ?? hasScope(auth.account, scopes.succession));
   const dates = { starts_at: item.starts_at, ends_at: item.ends_at, offer_expires: item.offer_expires };
   const send = (title, action, body, trigger) => confirmation.confirm(title,
     () => mutation.run(`${item.id}/${title}`, body, (values) => action(item.id, values), refresh), undefined, trigger);
   return <Card title={copy.succession}>
     <p role="status"><strong>{copy[item.status] || item.status}</strong></p>
     <dl className={styles.facts}>
+      <div><dt>{labels.position}</dt><dd>{labels.president}</dd></div>
+      {item.outgoing_person_id && <div><dt>{labels.outgoing}</dt><dd><bdi>{item.outgoing_name || item.outgoing_person_id}</bdi></dd></div>}
+      <div><dt>{labels.nominee}</dt><dd><bdi>{item.nominee_name || item.nominee_person_id}</bdi></dd></div>
       <div><dt>{copy.from}</dt><dd>{dateLabel(item.starts_at, language)}</dd></div>
       <div><dt>{copy.until}</dt><dd>{dateLabel(item.ends_at, language)}</dd></div>
       <div><dt>{copy.expires}</dt><dd>{dateLabel(item.offer_expires, language)}</dd></div>
@@ -152,6 +174,7 @@ export function GovernancePage() {
   const canAudit = hasScope(auth.account, scopes.audit);
   const canNominate = hasScope(auth.account, scopes.succession);
   const canReviewGrants = auth.assurance === 'aal2';
+  const offers = usePages(api.successionOffers, auth.reload, canReviewGrants);
   const mine = usePages(api.ownGrants, auth.reload, canReviewGrants);
   const grants = usePages(api.grants, auth.reload, canAudit);
   const mandates = usePages(api.mandates, auth.reload, canAudit);
@@ -162,6 +185,7 @@ export function GovernancePage() {
     const actor = await auth.reload();
     mine.refresh();
     current.refresh();
+    offers.refresh();
     if (hasScope(actor.account, scopes.audit)) {
       grants.refresh();
       mandates.refresh();
@@ -185,7 +209,14 @@ export function GovernancePage() {
     <Results title={copy.mandates} list={mandates}>{(item) => <><strong>{copy[item.status]}</strong>
       <span>{dateLabel(item.starts_at, language)} – {dateLabel(item.actual_end ?? item.ends_at, language)}</span>
       <details><summary>{copy.subjectRef}</summary><bdi>{item.person_id}</bdi></details></>}</Results></>}
-    {canNominate && <Nomination onCreated={({ id }) => setReference(id)} />}
+    {canNominate && <Nomination onCreated={({ id }) => { setReference(id); offers.refresh(); }} />}
+    {canReviewGrants && <Results title={completionCopy(language).inbox} list={offers}>{(item) => <>
+      <strong>{copy[item.status] || item.status}</strong> · {dateLabel(item.starts_at, language)} – {dateLabel(item.ends_at, language)}
+      <p><bdi>{item.nominee_name || item.nominee_person_id}</bdi></p>
+      <Button variant="secondary" onClick={() => { if (reference === item.id) current.refresh(); else setReference(item.id); }}>
+        {copy.open}
+      </Button>
+    </>}</Results>}
     <Card title={copy.succession}>
       {!canReviewGrants ? <Button href="#/membre/authentification-forte">{copy.mfa}</Button> : <form className={styles.form} onSubmit={(event) => {
         event.preventDefault();
@@ -195,7 +226,9 @@ export function GovernancePage() {
         <ReferenceInput id="open-succession" label={copy.caseRef} /><Button type="submit">{copy.open}</Button>
       </form>}
     </Card>
-    {reference && canReviewGrants && <Content resource={current}>{(item) => <SuccessionDetails key={item.id} item={item} refresh={refresh} />}</Content>}
+    {reference && canReviewGrants && <Content resource={current}>{(item) =>
+      <SuccessionDetails key={item.id} item={{ ...item, ...offers.page?.items.find((offer) => offer.id === item.id),
+        status: item.status, confirmed_at: item.confirmed_at }} refresh={refresh} />}</Content>}
   </Workspace>;
 }
 

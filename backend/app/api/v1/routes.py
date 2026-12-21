@@ -9,12 +9,14 @@ from app.modules.identity.governance_router import router as governance_router
 from app.modules.identity.lifecycle_router import router as lifecycle_router
 from app.modules.identity.membership_router import router as membership_router
 from app.modules.identity.router import router as identity_router
+from app.modules.identity.workspace_router import router as workspace_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(identity_router)
 router.include_router(membership_router)
 router.include_router(governance_router)
 router.include_router(lifecycle_router)
+router.include_router(workspace_router)
 router.include_router(finance_router)
 
 

@@ -32,11 +32,16 @@ LIFECYCLE_COMMAND = text("""
     SELECT ldc_identity_api.lifecycle_command(CAST(:identity AS jsonb), :operation,
                                               CAST(:body AS jsonb), CAST(:correlation AS uuid))
 """)
+WORKSPACE_COMMAND = text("""
+    SELECT ldc_identity_api.workspace_command(CAST(:identity AS jsonb), :operation,
+                                              CAST(:body AS jsonb), CAST(:correlation AS uuid))
+""")
 OWNER_COMMANDS = {
     "membership": MEMBERSHIP_COMMAND,
     "governance": GOVERNANCE_COMMAND,
     "lifecycle": LIFECYCLE_COMMAND,
     "privacy": LIFECYCLE_COMMAND,
+    "workspace": WORKSPACE_COMMAND,
 }
 
 ERRORS = {
