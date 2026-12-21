@@ -104,6 +104,7 @@ export function AuthProvider({ children, service = authService, api = identityAp
   };
 
   const scopedApi = useMemo(() => state.subject && api.forSubject ? api.forSubject(state.subject) : api, [api, state.subject]);
+  const listMfa = useCallback(() => service.listMfa(state.subject), [service, state.subject]);
   const value = {
     ...state,
     callback,
@@ -116,8 +117,11 @@ export function AuthProvider({ children, service = authService, api = identityAp
     reset: service.reset,
     logout,
     reload,
-    verifyMfa: async (code) => {
-      await service.verifyMfa(code);
+    listMfa,
+    enrollMfa: () => service.enrollMfa(state.subject),
+    cancelMfa: (factorId) => service.cancelMfa(state.subject, factorId),
+    verifyMfa: async (code, factorId) => {
+      await service.verifyMfa(state.subject, code, factorId);
       await reload();
     },
   };

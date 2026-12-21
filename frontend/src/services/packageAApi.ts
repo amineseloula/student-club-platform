@@ -59,6 +59,16 @@ type PrivacyCase = {
   received_at: DateValue; resolved_at: DateValue | null; disposition_blocked: boolean;
 };
 type StaffPrivacyCase = PrivacyCase & { account_id: Ref; resolution_reason: string | null };
+type RefPage<T> = { items: T[]; next_after: Ref | null };
+type DirectoryEntry = { id: Ref; display_name: string | null; account_id: Ref | null;
+  standing: Standing; permanent_number: string | null; active_membership: boolean };
+type Offer = SuccessionCase & { outgoing_person_id: Ref; outgoing_name: string | null;
+  nominee_name: string | null; current_operator: boolean; proposed_at: DateValue };
+type AuditEntry = { id: Ref; occurred_at: DateValue; action: string; result: string;
+  actor_id: Ref | null; resource: string | null; resource_id: Ref | null };
+type Policy = { id: Ref; version: string; confirmed_at: DateValue; requires_additional_evidence: boolean };
+type CalendarTerm = { id: Ref; label: string; starts_on: DateValue; ends_on: DateValue };
+type TermInput = Command<Omit<CalendarTerm, 'id'> & { expected_revision: number }>;
 
 const ref = encodeURIComponent;
 
@@ -66,11 +76,18 @@ export function createPackageAApi(call: Call) {
   const get = <T>(path: string, signal?: AbortSignal) => call<T>(path, { signal });
   const post = <T>(path: string, body: object, method = 'POST') => call<T>(path, { method, body });
   const page = <T>(path: string) => (cursor = '', signal?: AbortSignal) => get<Page<T>>(path + cursor, signal);
+  const pageAfter = <T>(path: string) => (cursor = '', signal?: AbortSignal) => get<RefPage<T>>(path + cursor, signal);
 
   return {
     years: (before = '', signal?: AbortSignal) => get<{ items: MembershipYear[]; next_before: DateValue | null }>(
       `/membership-years${before ? `?${new URLSearchParams({ before })}` : ''}`, signal),
     year: (id: Ref, signal?: AbortSignal) => get<MembershipYear>(`/membership-years/${ref(id)}`, signal),
+    policies: pageAfter<Policy>('/membership-policy-editions'),
+    calendarTerms: (id: Ref, cursor = '', signal?: AbortSignal) =>
+      get<RefPage<CalendarTerm>>(`/membership-years/${ref(id)}/calendar-terms${cursor}`, signal),
+    saveTerm: (year: Ref, body: TermInput, id?: Ref) => id
+      ? post<MembershipYear>(`/membership-years/${ref(year)}/calendar-terms/${ref(id)}`, body, 'PUT')
+      : post<MembershipYear>(`/membership-years/${ref(year)}/calendar-terms`, body),
     saveYear: (body: YearInput, id?: Ref, expected_revision?: number) => id
       ? post<MembershipYear>(`/membership-years/${ref(id)}`, { ...body, expected_revision }, 'PUT')
       : post<MembershipYear>('/membership-years', body),
@@ -92,6 +109,10 @@ export function createPackageAApi(call: Call) {
     mandates: page<Mandate>('/governance/mandates'),
     nomination: (body: Reason & Dates & { nominee_person_id: Ref }) => post<SuccessionCase>('/succession-requests', body),
     succession: (id: Ref, signal?: AbortSignal) => get<SuccessionCase>(`/succession-requests/${ref(id)}`, signal),
+    successionOffers: page<Offer>('/me/governance/succession-offers'),
+    directory: (query: string, signal?: AbortSignal) => get<RefPage<DirectoryEntry>>(`/membership-directory${query}`, signal),
+    audit: page<AuditEntry>('/governance/audit'),
+    exportAudit: page<AuditEntry>('/governance/audit/export'),
     respondSuccession: (id: Ref, body: (Command<Dates> & { response: 'accept' }) | (Reason & { response: 'decline' })) => post<SuccessionCase>(`/succession-requests/${ref(id)}/responses`, body),
     confirmSuccession: (id: Ref, body: Command<Dates>) => post<SuccessionCase>(`/succession-requests/${ref(id)}/handover-confirmations`, body),
     installSuccession: (id: Ref, body: Command<Dates>) => post<SuccessionCase>(`/succession-requests/${ref(id)}/installations`, body),

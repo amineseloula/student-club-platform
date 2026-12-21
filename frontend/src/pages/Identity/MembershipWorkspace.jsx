@@ -2,8 +2,9 @@ import { useCallback, useState } from 'react';
 import Button from '../../components/Button/Button';
 import { Checkbox, Field, Select, TextInput } from '../../components/Form/Form';
 import { Card, CommandFeedback, Confirmation, Content, ReasonInput, Results, Workspace } from './Workspace';
-import { dateLabel, hasScope, scopes, timestamp, useConfirmation, useMutation, usePages, useResource, useWorkspace } from './workspaceHooks';
+import { afterCursor, dateLabel, hasScope, scopes, timestamp, useConfirmation, useMutation, usePages, useResource, useWorkspace } from './workspaceHooks';
 import { clubDateTime } from './clubCalendar';
+import { completionCopy } from './completionCopy';
 import styles from './Workspace.module.css';
 
 const yearCursor = (page) => page.next_before;
@@ -145,18 +146,68 @@ export function MembershipReviewPage() {
   </Workspace>;
 }
 
+function NamedTerms({ year, refreshYear }) {
+  const { auth, api, copy, language } = useWorkspace();
+  const labels = completionCopy(language);
+  const load = useCallback((cursor, signal) => api.calendarTerms(year.id, cursor, signal), [api, year.id]);
+  const terms = usePages(load, auth.reload, true, afterCursor);
+  const [selected, selectTerm] = useState(null);
+  const mutation = useMutation(auth.reload);
+  const confirmation = useConfirmation();
+  const today = clubDateTime(new Date().toISOString()).slice(0, 10);
+  const canAdd = year.ends_on > today;
+  return <>
+    <Results title={labels.terms} list={terms}>{(term) => <>
+      <strong><bdi>{term.label}</bdi></strong>
+      <p>{dateLabel(term.starts_on, language, true)} – {dateLabel(term.ends_on, language, true)}</p>
+      {term.starts_on > today && <Button variant="secondary" onClick={() => selectTerm(term)}>{labels.editTerm}</Button>}
+    </>}</Results>
+    <Card title={selected ? labels.editTerm : labels.newTerm}>
+      <p>{labels.calendarLimits}</p>
+      {canAdd && <form key={selected?.id || 'new'} className={styles.form} onSubmit={(event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const body = { label: valueOf(data, 'label'), starts_on: data.get('starts_on'),
+          ends_on: data.get('ends_on'), expected_revision: year.revision };
+        const title = selected ? labels.editTerm : labels.newTerm;
+        confirmation.confirm(title, () => mutation.run(title, body, (values) => api.saveTerm(year.id, values, selected?.id),
+          () => { form.reset(); selectTerm(null); terms.refresh(); refreshYear(); }), undefined, event.nativeEvent.submitter);
+      }}>
+        <Field label={labels.term} htmlFor="term-label" required><TextInput id="term-label" name="label" required
+          maxLength={120} defaultValue={selected?.label} /></Field>
+        <div className={styles.grid}>
+          <Field label={copy.from} htmlFor="term-start" required><TextInput id="term-start" name="starts_on"
+            type="date" min={year.starts_on} max={year.ends_on} defaultValue={selected?.starts_on} required /></Field>
+          <Field label={labels.exclusive} htmlFor="term-end" required><TextInput id="term-end" name="ends_on"
+            type="date" min={year.starts_on} max={year.ends_on} defaultValue={selected?.ends_on} required /></Field>
+        </div>
+        <div className={styles.actions}>
+          <Button type="submit" disabled={mutation.busy}>{selected ? labels.editTerm : labels.newTerm}</Button>
+          {selected && <Button variant="secondary" onClick={() => selectTerm(null)}>{copy.cancel}</Button>}
+        </div>
+      </form>}
+      {mutation.error?.status === 409 && <Button variant="secondary" onClick={() => { refreshYear(); terms.refresh(); }}>{copy.retry}</Button>}
+      <CommandFeedback mutation={mutation} /><Confirmation confirmation={confirmation} />
+    </Card>
+  </>;
+}
+
 export function CalendarPage() {
   const { api, auth, copy, language } = useWorkspace();
   const years = usePages(api.years, auth.reload, true, yearCursor);
+  const approved = usePages(api.policies, auth.reload, true, afterCursor);
+  const labels = completionCopy(language);
   const [selection, selectYear] = useState('');
   const load = useCallback((signal) => api.year(selection, signal), [api, selection]);
   const record = useResource(load, auth.reload, Boolean(selection));
   const confirmation = useConfirmation();
   const mutation = useMutation(auth.reload);
   const models = years.page?.items || [];
-  const policies = [...new Map(models.filter((item) => item.policy_edition_id).map((item) =>
-    [item.policy_edition_id, { value: item.policy_edition_id, label: `${item.terms_version} · ${item.designation}` }])).values()];
   function editForm(year) {
+    const versions = new Map((approved.page?.items || []).map((item) => [item.id, item.version]));
+    if (year?.policy_edition_id && !versions.has(year.policy_edition_id)) versions.set(year.policy_edition_id, year.terms_version);
+    const policies = [...versions].map(([value, label]) => ({ value, label }));
     return <form className={styles.form} key={`${year?.id ?? 'new'}/${year?.revision ?? 0}`} onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
@@ -189,10 +240,13 @@ export function CalendarPage() {
       <Content resource={years}>{() => <Field label={copy.academicYear} htmlFor="calendar-year"><Select id="calendar-year" value={selection}
         options={yearOptions(models, copy.createYear)} onChange={(event) => selectYear(event.target.value)} /></Field>}</Content>
       {years.cursor && <Button variant="secondary" onClick={years.more} disabled={years.loadingMore}>{copy.next}</Button>}
+      <Content resource={approved}>{() => approved.page?.items.length === 0 ? <p>{labels.noPolicy}</p> : null}</Content>
+      {approved.cursor && <Button variant="secondary" onClick={approved.more} disabled={approved.loadingMore}>{copy.next}</Button>}
       {selection ? <Content resource={record}>{(year) => <><p>{dateLabel(year.starts_on, language, true)} – {dateLabel(year.ends_on, language, true)}</p>{editForm(year)}</>}</Content>
-        : (years.data ? editForm(null) : null)}
+        : (years.data && approved.data ? editForm(null) : null)}
       {mutation.error?.status === 409 && selection && <Button variant="secondary" onClick={record.refresh}>{copy.retry}</Button>}
       <CommandFeedback mutation={mutation} />
     </Card><Confirmation confirmation={confirmation} />
+    {record.data && <NamedTerms key={record.data.id} year={record.data} refreshYear={record.refresh} />}
   </Workspace>;
 }

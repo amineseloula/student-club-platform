@@ -49,8 +49,8 @@ def main():
     upgrade.add_argument(
         "--upgrade-from",
         type=int,
-        choices=(13, 19, 20, 30, 31),
-        help="Populate migration 013, 019, 020, 030, or the integrated migration 031 before upgrading",
+        choices=(13, 19, 20, 30, 31, 32),
+        help="Populate migration 013, 019, 020, 030, 031, or 032 before upgrading",
     )
     parser.add_argument(
         "--membership-contract-stubs",
@@ -64,12 +64,14 @@ def main():
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
     migrations = migration_files()
-    if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31}:
+    if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31, 32}:
         parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
         migrations = migrations[:19]
     baseline = (
-        18 if args.upgrade else {30: 21, 31: 22}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
+        18
+        if args.upgrade
+        else {30: 21, 31: 22, 32: 23}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
     )
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)

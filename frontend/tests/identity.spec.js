@@ -20,6 +20,8 @@ async function mockIdentity(page, options = {}) {
   let aal2 = false;
   let decision = '';
   let submitted = null;
+  const factorsByAccount = new Map();
+  const setupSecret = 'SYNTHETICSETUPKEY';
   const sentKeys = new Set();
   const blankProfile = { preferred_name: null, biography: null, profile_contact: null, preferred_language_code: null, revision: 1 };
   const profiles = new Map([[studentEmail, blankProfile], [secondEmail, { ...blankProfile, preferred_name: 'Deuxième profil' }]]);
@@ -47,7 +49,7 @@ async function mockIdentity(page, options = {}) {
     const body = request.postDataJSON() || {};
     const headers = {
       'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
+      'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
       'access-control-allow-headers': '*',
       'access-control-expose-headers': 'x-supabase-api-version',
       'x-supabase-api-version': '2024-01-01',
@@ -65,9 +67,13 @@ async function mockIdentity(page, options = {}) {
     }
     if (url.pathname.endsWith('/token')) {
       if (body.email === secondEmail) {
+        factorsByAccount.set(user.email, user.factors);
         user = { ...user, id: '00000000-0000-4000-8000-000000000126', email: secondEmail };
+        user.factors = factorsByAccount.get(secondEmail) || [];
       } else if (body.email === studentEmail) {
+        factorsByAccount.set(user.email, user.factors);
         user = { ...user, id: userId, email: studentEmail };
+        user.factors = factorsByAccount.get(studentEmail) || [];
       }
       if (url.searchParams.get('grant_type') === 'refresh_token') refreshCount += 1;
       if (url.searchParams.get('grant_type') === 'pkce') {
@@ -80,8 +86,26 @@ async function mockIdentity(page, options = {}) {
       if (request.method() === 'PUT') passwordUpdated = body.password === 'NewPassword-2026';
       return send(user);
     }
+    if (options.enrollment && url.pathname.endsWith('/factors') && request.method() === 'POST') {
+      expect(body.factor_type).toBe('totp');
+      const id = crypto.randomUUID();
+      user.factors = [...user.factors, { id, factor_type: 'totp', status: 'unverified' }];
+      return send({ id, type: 'totp', totp: { secret: setupSecret,
+        qr_code: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>' } });
+    }
+    if (options.enrollment && request.method() === 'DELETE' && url.pathname.includes('/factors/')) {
+      const id = url.pathname.split('/').at(-1);
+      expect(user.factors.some((factor) => factor.id === id && factor.status === 'unverified')).toBeTruthy();
+      user.factors = user.factors.filter((factor) => factor.id !== id);
+      return send({ id });
+    }
     if (url.pathname.endsWith('/challenge')) return send({ id: 'challenge-id', type: 'totp', expires_at: 1800000000 });
     if (url.pathname.endsWith('/verify')) {
+      if (options.enrollment) {
+        if (body.code !== '123456') return send({ code: 'mfa_verification_failed', msg: 'Incorrect fixture code' }, 422);
+        const id = url.pathname.split('/').at(-2);
+        user.factors = user.factors.map((factor) => factor.id === id ? { ...factor, status: 'verified' } : factor);
+      }
       expect(body.code).toBe('123456');
       aal2 = true;
       return send(session());
@@ -157,6 +181,50 @@ async function mockIdentity(page, options = {}) {
     providerLogout: () => providerLogout, decision: () => decision,
   };
 }
+
+test('authenticator setup can recover from reload, cancel and verify without carrying setup secrets across accounts', async ({ page }) => {
+  await mockIdentity(page, { enrollment: true });
+  await page.setViewportSize({ width: 320, height: 740 });
+  const signIn = async (email) => {
+    await page.goto('/#/connexion');
+    await page.getByLabel('Adresse e-mail ESTIN').fill(email);
+    await page.getByLabel('Mot de passe', { exact: true }).fill('SecurePassword-2026');
+    await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
+    await expect(page).not.toHaveURL(/connexion/);
+    await page.goto('/#/membre/securite');
+  };
+  await signIn(studentEmail);
+  const add = page.getByRole('button', { name: 'Configurer une application d’authentification' });
+  const discard = page.getByRole('button', { name: 'Supprimer la configuration inachevée' });
+  await add.click();
+  await expect(page.getByText('Afficher la clé de configuration')).toBeVisible();
+  const storage = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+  expect(storage).not.toContain('SYNTHETICSETUPKEY');
+  await page.reload();
+  await expect(page.getByText('Configuration inachevée', { exact: true })).toBeVisible();
+  await discard.click();
+  await page.keyboard.press('Escape');
+  await expect(discard).toBeFocused();
+  await discard.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmer l’action' }).click();
+  await add.click();
+  const code = page.getByLabel('Code d’authentification');
+  const verify = page.getByRole('button', { name: 'Confirmer l’authentificateur' });
+  await code.fill('000000');
+  await verify.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(code).toBeEmpty();
+  await code.fill('123456');
+  await verify.click();
+  await expect(page.getByText('Vérifié', { exact: true })).toBeVisible();
+  await expect(discard).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.goto('/#/membre/compte');
+  await page.getByRole('main').getByRole('button', { name: 'Se déconnecter', exact: true }).click();
+  await signIn(secondEmail);
+  await expect(add).toBeVisible();
+  await expect(page.getByText('Vérifié', { exact: true })).toHaveCount(0);
+});
 
 async function login(page, email = studentEmail) {
   await page.goto('/#/connexion');

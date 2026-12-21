@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import process from 'node:process';
+import { readFile } from 'node:fs/promises';
 import { clubDateTime } from '../src/pages/Identity/clubCalendar.js';
 
 const live = Boolean(process.env.LDC_A7_LIVE_API);
@@ -170,8 +171,29 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
   test('legacy journal and club settings offer no simulated actions', async ({ browser }) => {
     const { context, page } = await signedIn(browser, 4, '/bureau/activite');
     try {
-      await expect(page.getByRole('heading', { name: 'Journal d’activité de la gouvernance' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Journal d’audit de gouvernance', level: 1 })).toBeVisible();
       await expect(page.getByRole('button', { name: /exporter/i })).toHaveCount(0);
+      await page.goto('/#/bureau/calendrier');
+      await page.locator('#calendar-year').selectOption(reference(904));
+      await expect(page.locator('#calendar-name')).not.toHaveValue('');
+      await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+      await confirm(page, 'Enregistrer');
+      await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+      await page.goto('/#/bureau/activite');
+      const journal = page.waitForResponse((response) => response.url().includes('/api/v1/governance/audit?'));
+      await page.getByLabel('Type de ressource').fill('academic_year');
+      await page.getByRole('button', { name: 'Appliquer les filtres' }).click();
+      expect((await journal).status()).toBe(200);
+      const downloading = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Télécharger l’audit JSON' }).click();
+      const download = await downloading;
+      expect(download.suggestedFilename()).toBe('governance-audit.json');
+      const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
+      expect(exported.items.every((item) => item.resource === 'academic_year' && !('reason' in item))).toBeTruthy();
+      expect(exported.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ action: 'identity.membership.year_saved', resource_id: reference(904) }),
+      ]));
+      await page.goto('/#/bureau/parametres');
       await page.getByRole('button', { name: 'Mon espace membre', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
       await expect(page.getByRole('main').getByText('fixture4@estin.dz', { exact: true }).first()).toBeVisible();
@@ -181,6 +203,58 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
       await page.getByRole('link', { name: 'Calendrier universitaire', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Calendrier universitaire' })).toBeVisible();
     } finally { await context.close(); }
+  });
+
+  test('directory scopes and a named term persist through protected mobile journeys', async ({ browser }) => {
+    const staff = await signedIn(browser, 4, '/bureau/membres', { width: 390, height: 844 });
+    const ordinary = await signedIn(browser, 1, '/bureau/activite');
+    const accounts = await signedIn(browser, 321, '/bureau/membres');
+    try {
+      await expect(ordinary.page.getByRole('heading', { name: /accès.*restreint/i })).toBeVisible();
+      await expect(staff.page.getByRole('heading', { name: 'Annuaire des membres', level: 1 })).toBeVisible();
+      await staff.page.getByLabel('Statut d’adhésion').selectOption('true');
+      const directoryResponse = staff.page.waitForResponse((response) => response.url().includes('active_membership=true'));
+      await staff.page.getByRole('button', { name: 'Appliquer les filtres' }).click();
+      const listing = await (await directoryResponse).json();
+      expect(listing.items.length).toBeGreaterThan(0);
+      expect(listing.items.every((item) => item.active_membership && !item.account_id)).toBeTruthy();
+      await accounts.page.getByLabel('Rechercher par nom, numéro du club ou adresse institutionnelle exacte').fill('fixture318@estin.dz');
+      await accounts.page.getByRole('button', { name: 'Appliquer les filtres' }).click();
+      await accounts.page.getByRole('link', { name: 'Ouvrir ce compte', exact: true }).click();
+      await expect(accounts.page).toHaveURL(new RegExp(`/bureau/comptes/${reference(5318)}$`));
+
+      await staff.page.goto('/#/bureau/calendrier');
+      await expect(staff.page.locator('#calendar-policy option').filter({ hasText: 'synthetic-v3-unassigned' })).toHaveCount(1);
+      await staff.page.locator('#calendar-year').selectOption(reference(3507));
+      await expect(staff.page.getByText('Synthetic named term', { exact: true })).toBeVisible();
+      const yearStart = await staff.page.locator('#starts_on').inputValue();
+      const termEnd = new Date(Date.parse(`${yearStart}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
+      await staff.page.locator('#term-label').fill('Période locale persistante');
+      await staff.page.locator('#term-start').fill(yearStart);
+      await staff.page.locator('#term-end').fill(termEnd);
+      await staff.page.getByRole('button', { name: 'Ajouter une période' }).click();
+      await confirm(staff.page, 'Ajouter une période');
+      await expect(staff.page.getByText('Période locale persistante', { exact: true })).toBeVisible();
+      await staff.page.reload();
+      await staff.page.locator('#calendar-year').selectOption(reference(3507));
+      await expect(staff.page.getByText('Période locale persistante', { exact: true })).toBeVisible();
+      await staff.page.locator('#calendar-policy').selectOption(reference(3519));
+      const savedPolicy = staff.page.waitForResponse((response) => response.request().method() === 'PUT'
+        && response.url().endsWith(`/membership-years/${reference(3507)}`));
+      await staff.page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+      await confirm(staff.page, 'Enregistrer');
+      expect(await (await savedPolicy).json()).toMatchObject({ terms_version: 'synthetic-v3-unassigned' });
+      await staff.page.getByRole('button', { name: 'AR', exact: true }).click();
+      await expect(staff.page.locator('html')).toHaveAttribute('dir', 'rtl');
+      await expect(staff.page.getByRole('heading', { name: 'الفترات الجامعية المسماة' })).toBeVisible();
+      expect(await staff.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      const french = staff.page.waitForResponse((response) => response.url().endsWith('/api/v1/me/profile')
+        && response.request().method() === 'PATCH' && response.ok());
+      await staff.page.getByRole('button', { name: 'FR', exact: true }).click();
+      await french;
+    } finally {
+      await Promise.all([staff.context.close(), ordinary.context.close(), accounts.context.close()]);
+    }
   });
 
   test('privacy confirmation restores focus and the real profile saves language on mobile', async ({ browser }) => {
@@ -265,7 +339,19 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     test.setTimeout(65_000);
     const president = await signedIn(browser, 4, '/membre/gouvernance');
     const nominee = await signedIn(browser, 6, '/membre/gouvernance', { width: 430, height: 875 });
-    await president.page.locator('#role-person').fill(reference(106));
+    const selectTarget = async (card, purpose, field) => {
+      const section = president.page.getByRole('heading', { name: card, exact: true }).locator('..');
+      const response = president.page.waitForResponse((candidate) => candidate.url().includes(`purpose=${purpose}`));
+      await section.locator('summary').filter({ hasText: 'Annuaire des membres' }).click();
+      const list = (await (await response).json()).items;
+      const target = list.find((item) => item.id === reference(106));
+      expect(target).toBeTruthy();
+      const label = target.display_name || target.permanent_number || target.id;
+      await section.getByRole('listitem').filter({ hasText: label })
+        .getByRole('button', { name: 'Sélectionner cette personne' }).click();
+      await expect(president.page.locator(field)).toHaveValue(reference(106));
+    };
+    await selectTarget('Attribuer un rôle', 'role', '#role-person');
     await president.page.locator('#role-id').selectOption('synthetic_events');
     await president.page.locator('#grant-reason').fill('Exercice synthétique');
     await president.page.getByRole('button', { name: 'Attribuer un rôle' }).click();
@@ -280,7 +366,7 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     await confirm(president.page, 'Révoquer le rôle');
     await expect(president.page.getByText(/Synthetic events coordinator · Révoqué/).last()).toBeVisible();
 
-    await president.page.locator('#nominee').fill(reference(106));
+    await selectTarget('Proposer un successeur', 'nomination', '#nominee');
     await president.page.locator('#nomination-reason').fill('Passation synthétique');
     const start = Date.now() + 12_000;
     const local = (time) => clubDateTime(time).slice(0, 19);
@@ -293,8 +379,9 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     await confirm(president.page, 'Proposer un successeur');
     const offer = await (await offerResponse).json();
     expect(offer.status).toBe('pending');
-    await nominee.page.locator('#open-succession').fill(offer.id);
-    await nominee.page.getByRole('button', { name: 'Ouvrir', exact: true }).click();
+    await nominee.page.reload();
+    await nominee.page.getByRole('heading', { name: 'Offres de succession' }).locator('..')
+      .getByRole('button', { name: 'Ouvrir', exact: true }).first().click();
     await nominee.page.getByRole('button', { name: 'Accepter ce mandat' }).click();
     await confirm(nominee.page, 'Accepter ce mandat');
     await expect(nominee.page.getByRole('button', { name: 'Confirmer la passation' })).toBeVisible({ timeout: 16000 });
@@ -304,7 +391,7 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     await president.page.getByRole('button', { name: 'Vérifier le statut' }).click();
     await president.page.getByRole('button', { name: 'Installer le successeur' }).click();
     await confirm(president.page, 'Installer le successeur');
-    await expect(president.page.getByText('Installé', { exact: true })).toBeVisible();
+    await expect(president.page.getByRole('status').filter({ hasText: /^Installé$/ })).toBeVisible();
     await president.page.screenshot({ path: info.outputPath('governance-handover-desktop.png'), fullPage: true });
     const expiresIn = Math.max(0, start + 27_000 - Date.now() + 250);
     await new Promise((resolve) => setTimeout(resolve, expiresIn));

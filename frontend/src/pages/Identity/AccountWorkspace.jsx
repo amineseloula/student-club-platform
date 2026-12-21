@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import Button from '../../components/Button/Button';
 import { Field, Select } from '../../components/Form/Form';
+import { completionCopy } from './completionCopy';
 import { Card, CommandFeedback, Confirmation, Content, ReasonInput, ReferenceInput, Results, Workspace } from './Workspace';
 import { dateLabel, hasScope, scopes, useConfirmation, useMutation, usePages, useResource, useWorkspace, uuidPattern } from './workspaceHooks';
 import styles from './Workspace.module.css';
@@ -20,6 +21,7 @@ export function AccountPage() {
       <div className={styles.actions}>
         <Button href="#/membre/profil" variant="secondary">{copy.profile}</Button>
         <Button href="#/membre/authentification-forte" variant="secondary">{copy.mfa}</Button>
+        <Button href="#/membre/securite" variant="secondary">{completionCopy(language).security}</Button>
         <Button disabled={mutation.busy} onClick={() => mutation.run('logout', {}, auth.logout)}>{copy.logout}</Button>
       </div>
     </Card>

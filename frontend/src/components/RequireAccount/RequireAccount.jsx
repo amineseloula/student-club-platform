@@ -2,13 +2,14 @@ import { Fragment, useState } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
 import { hasScope } from '../../pages/Identity/workspaceHooks';
+import { completionCopy } from '../../pages/Identity/completionCopy';
 import Button from '../Button/Button';
 import Panel from '../Panel/Panel';
 import styles from '../RequireBoardAuth/RequireBoardAuth.module.css';
 
 export default function RequireAccount({ children, member = false, review = false, strong = false, capabilities }) {
   const auth = useAuth();
-  const { t, message } = useIdentityCopy();
+  const { t, message, language } = useIdentityCopy();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canReview = auth.account?.permissions.some(({ permission, operation, scope }) =>
@@ -45,6 +46,7 @@ export default function RequireAccount({ children, member = false, review = fals
       <Button type="submit" disabled={busy}>{t.mfa}</Button>
     </form>}
     <div className={styles.actions}>
+      {needsMfa && <Button variant="secondary" href="#/membre/securite">{completionCopy(language).security}</Button>}
       {auth.phase === 'signedOut' && <Button href="#/connexion">{t.login}</Button>}
       {auth.phase === 'recovery' && <Button href="#/reinitialiser-mot-de-passe">{t.reset}</Button>}
       {auth.phase === 'blocked' && <Button onClick={() => run(auth.reload)} disabled={busy}>{t.retry}</Button>}

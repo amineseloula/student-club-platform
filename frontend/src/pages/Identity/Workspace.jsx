@@ -51,8 +51,8 @@ export function CommandFeedback({ mutation }) {
   </>;
 }
 
-export function ReferenceInput({ id, label, name = 'reference', defaultValue }) {
-  return <Field label={label} htmlFor={id} required><TextInput id={id} name={name} defaultValue={defaultValue}
+export function ReferenceInput({ id, label, name = 'reference', defaultValue, value, onChange }) {
+  return <Field label={label} htmlFor={id} required><TextInput id={id} name={name} defaultValue={defaultValue} value={value} onChange={onChange}
     required dir="ltr" pattern={uuidPattern} maxLength={36} autoComplete="off" /></Field>;
 }
 

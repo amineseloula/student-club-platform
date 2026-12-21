@@ -21,3 +21,8 @@
 .dialog { width: min(29rem, calc(100% - 2rem)); margin: auto; padding: var(--space-lg); border: 1px solid var(--color-border); border-radius: var(--radius-card); color: var(--color-text-main); background: var(--color-surface); }
 .dialog :is(h2, p) { margin-block-end: var(--space-md); }
 .dialog::backdrop { background: var(--color-overlay); }
+.authenticatorQr {
+  max-width: 100%;
+  height: auto;
+  background: white;
+}

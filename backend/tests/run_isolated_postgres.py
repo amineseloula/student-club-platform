@@ -50,6 +50,7 @@ def migration_files():
         "20261220003000_roles_permissions_governance.sql",
         "20261220003100_account_lifecycle_and_privacy.sql",
         "20261220003200_identity_cross_package_contracts.sql",
+        "20261220003300_identity_workspaces.sql",
     ]
     return files
 

@@ -5,6 +5,7 @@ import { nextCursor } from '../../services/identityApi';
 import { workspaceCopy } from './workspaceCopy';
 
 export { dateLabel, timestamp } from './clubCalendar';
+export const afterCursor = (page) => page.next_after ? `?${new URLSearchParams({ after: page.next_after })}` : '';
 
 export function useWorkspace() {
   const auth = useAuth();
@@ -39,6 +40,7 @@ export const scopes = {
   succession: ['succession.manage', 'manage', 'presidential_succession'],
   audit: ['audit.read', 'read', 'governance_history'],
   accounts: ['account.lifecycle.read', 'read', 'account_lifecycle'],
+  directory: ['membership.directory.read', 'read', 'membership_directory'],
   manageAccounts: ['account.lifecycle.manage', 'manage', 'account_lifecycle'],
   privacy: ['privacy.account.review', 'review', 'account_deletion'],
 };
