@@ -48,11 +48,12 @@ export default function RequireAccount({ children, member = false, review = fals
     <div className={styles.actions}>
       {needsMfa && <Button variant="secondary" href="#/membre/securite">{completionCopy(language).security}</Button>}
       {auth.phase === 'signedOut' && <Button href="#/connexion">{t.login}</Button>}
+      {auth.phase === 'enrollment' && <Button href="#/inscription/identifiant">{t.enroll}</Button>}
       {auth.phase === 'recovery' && <Button href="#/reinitialiser-mot-de-passe">{t.reset}</Button>}
       {auth.phase === 'blocked' && <Button onClick={() => run(auth.reload)} disabled={busy}>{t.retry}</Button>}
       {auth.phase === 'active' && <Button href="#/membre/profil">{t.profile}</Button>}
       {auth.phase === 'active' && member && !auth.account.active_membership && <Button href="#/membre/adhesion">{t.member}</Button>}
-      {['active', 'blocked', 'recovery'].includes(auth.phase) && <Button variant="secondary"
+      {['active', 'blocked', 'recovery', 'enrollment'].includes(auth.phase) && <Button variant="secondary"
         onClick={() => run(auth.logout)} disabled={busy}>{t.logout}</Button>}
       <Button href="#/" variant="secondary">{t.home}</Button>
     </div>

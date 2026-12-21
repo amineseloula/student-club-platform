@@ -17,7 +17,7 @@ from run_isolated_postgres import ROOT
 from app.main import create_app
 
 FRONTEND_PORT = 4179
-SUBJECTS = (1, 4, 5, 6, 7, 318, 319, 320, 321)
+SUBJECTS = (1, 4, 5, 6, 7, 318, 319, 320, 321, 421)
 
 
 async def checked_settings():

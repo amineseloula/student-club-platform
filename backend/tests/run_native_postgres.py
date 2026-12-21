@@ -11,6 +11,7 @@ from time import sleep
 from urllib.parse import urlencode
 
 from run_isolated_postgres import (
+    ACCEPTANCE_FIXTURE,
     CROSS_PACKAGE_FIXTURE,
     DATABASE,
     FOUNDATION_FIXTURES,
@@ -49,8 +50,8 @@ def main():
     upgrade.add_argument(
         "--upgrade-from",
         type=int,
-        choices=(13, 19, 20, 30, 31, 32),
-        help="Populate migration 013, 019, 020, 030, 031, or 032 before upgrading",
+        choices=(13, 19, 20, 30, 31, 32, 33),
+        help="Populate migration 013, 019, 020, 030, 031, 032, or 033 before upgrading",
     )
     parser.add_argument(
         "--membership-contract-stubs",
@@ -64,14 +65,14 @@ def main():
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
     migrations = migration_files()
-    if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31, 32}:
+    if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31, 32, 33}:
         parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
         migrations = migrations[:19]
     baseline = (
         18
         if args.upgrade
-        else {30: 21, 31: 22, 32: 23}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
+        else {30: 21, 31: 22, 32: 23, 33: 24}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
     )
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
@@ -237,6 +238,7 @@ def main():
                     psql(LIFECYCLE_FIXTURE.read_bytes())
                     migrate(migrations[max(22, baseline) :], "Upgraded populated disposable baseline with")
                     psql(CROSS_PACKAGE_FIXTURE.read_bytes())
+                    psql(ACCEPTANCE_FIXTURE.read_bytes())
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")

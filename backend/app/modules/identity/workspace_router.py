@@ -76,13 +76,30 @@ class AuditEntry(BaseModel):
     actor_id: UUID | None
     resource: str | None
     resource_id: UUID | None
+    reason: str | None = None
 
 
 class MembershipPolicy(BaseModel):
     id: UUID
+    edition: str
     version: str
+    evidence_rules: str | None
     confirmed_at: AwareDatetime
     requires_additional_evidence: bool
+
+
+class ClubSettings(BaseModel):
+    revision: UUID | None
+    club_name: str | None
+    effective_from: AwareDatetime | None
+
+
+class ClubSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    idempotency_key: UUID
+    expected_revision: UUID | None
+    club_name: Annotated[str, StringConstraints(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
 class CalendarTerm(BaseModel):
@@ -104,6 +121,16 @@ class TermInput(BaseModel):
 
 def ref_page(items: list, limit: int) -> dict:
     return {"items": items[:limit], "next_after": items[limit - 1]["id"] if len(items) > limit else None}
+
+
+@router.get("/club-settings", response_model=ClubSettings)
+async def club_settings(service: Service):
+    return await service.command("workspace.club")
+
+
+@router.put("/club-settings", response_model=ClubSettings)
+async def update_club_settings(body: ClubSettingsUpdate, service: Service):
+    return await service.command("workspace.club.save", body.model_dump(mode="json"))
 
 
 @router.get("/membership-directory", response_model=RefPage[DirectoryEntry])

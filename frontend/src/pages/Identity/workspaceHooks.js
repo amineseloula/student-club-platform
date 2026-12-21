@@ -36,6 +36,7 @@ export function hasScope(account, [permission, operation, scope]) {
 export const scopes = {
   membership: ['membership.review', 'review', 'membership'],
   calendar: ['configuration.manage', 'manage', 'membership_calendar'],
+  clubSettings: ['configuration.club.manage', 'manage', 'club_identity'],
   roles: ['roles.manage', 'manage', 'governance_roles'],
   succession: ['succession.manage', 'manage', 'presidential_succession'],
   audit: ['audit.read', 'read', 'governance_history'],

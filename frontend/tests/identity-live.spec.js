@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import process from 'node:process';
 import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { clubDateTime } from '../src/pages/Identity/clubCalendar.js';
 
 const live = Boolean(process.env.LDC_A7_LIVE_API);
@@ -189,18 +190,18 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
       const download = await downloading;
       expect(download.suggestedFilename()).toBe('governance-audit.json');
       const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
-      expect(exported.items.every((item) => item.resource === 'academic_year' && !('reason' in item))).toBeTruthy();
+      expect(exported.items.every((item) => item.resource === 'academic_year' && item.reason === null)).toBeTruthy();
       expect(exported.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ action: 'identity.membership.year_saved', resource_id: reference(904) }),
       ]));
       await page.goto('/#/bureau/parametres');
-      await page.getByRole('button', { name: 'Mon espace membre', exact: true }).click();
+      await page.locator('header a[href="#/membre/profil"]').click();
       await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
       await expect(page.getByRole('main').getByText('fixture4@estin.dz', { exact: true }).first()).toBeVisible();
       await page.goto('/#/bureau/parametres');
       await expect(page.getByRole('heading', { name: 'Paramètres du club' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Enregistrer', exact: true })).toHaveCount(0);
-      await page.getByRole('link', { name: 'Calendrier universitaire', exact: true }).click();
+      await expect(page.getByLabel('Nom officiel du club', { exact: false })).toBeVisible();
+      await page.getByRole('main').getByRole('link', { name: 'Calendrier universitaire', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Calendrier universitaire' })).toBeVisible();
     } finally { await context.close(); }
   });
@@ -224,7 +225,7 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
       await expect(accounts.page).toHaveURL(new RegExp(`/bureau/comptes/${reference(5318)}$`));
 
       await staff.page.goto('/#/bureau/calendrier');
-      await expect(staff.page.locator('#calendar-policy option').filter({ hasText: 'synthetic-v3-unassigned' })).toHaveCount(1);
+      await expect(staff.page.locator('#calendar-policy option[value="00000000-0000-4000-8000-000000003519"]')).toHaveText(/workspace-three.*synthetic-v3-unassigned/);
       await staff.page.locator('#calendar-year').selectOption(reference(3507));
       await expect(staff.page.getByText('Synthetic named term', { exact: true })).toBeVisible();
       const yearStart = await staff.page.locator('#starts_on').inputValue();
@@ -255,6 +256,96 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     } finally {
       await Promise.all([staff.context.close(), ordinary.context.close(), accounts.context.close()]);
     }
+  });
+
+  test('confirmed users provide the original identifier before gaining application access', async ({ browser }) => {
+    const { page, context } = await signedIn(browser, 421, '/membre/profil', { width: 390, height: 844 });
+    try {
+      await expect(page.getByRole('heading', { name: 'Mon profil' })).toHaveCount(0);
+      await page.getByRole('link', { name: 'Terminer l’inscription' }).click();
+      const field = page.getByLabel('Matricule ESTIN');
+      await field.fill('0000421/A');
+      const enrolled = page.waitForResponse((response) => response.url().endsWith('/api/v1/me/onboarding')
+        && response.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Terminer l’inscription' }).click();
+      const response = await enrolled;
+      expect(response.request().postDataJSON()).toEqual({ institutional_identifier: '0000421/A' });
+      expect(await response.json()).toMatchObject({ availability: 'active', student_verified: false, active_membership: false });
+      await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
+      expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('0000421/A');
+    } finally { await context.close(); }
+  });
+
+  test('club name settings persist and same-terms policies expose distinct evidence', async ({ browser }) => {
+    const { page, context } = await signedIn(browser, 4, '/bureau/parametres');
+    const ordinary = await signedIn(browser, 1, '/bureau/parametres');
+    try {
+      await expect(ordinary.page.getByRole('heading', { name: /accès.*restreint/i })).toBeVisible();
+      await page.getByRole('textbox', { name: 'Nom officiel du club' }).fill('Club synthétique · Révision initiale');
+      await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+      await confirm(page, 'Enregistrer');
+      await expect(page.getByText('Action enregistrée.', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole('textbox', { name: 'Nom officiel du club' })).toHaveValue('Club synthétique · Révision initiale');
+      await page.getByRole('main').getByRole('link', { name: 'Calendrier universitaire', exact: true }).click();
+      const options = page.locator('#calendar-policy option').filter({ hasText: 'synthetic-v3-unassigned' });
+      await expect(options).toHaveCount(2);
+      await expect(options.filter({ hasText: 'workspace-three' })).toHaveCount(1);
+      await expect(options.filter({ hasText: 'workspace-four' })).toHaveCount(1);
+      await page.locator('#calendar-policy').selectOption(reference(3519));
+      await expect(page.locator('#calendar-policy-evidence')).toContainText('Le justificatif supplémentaire est facultatif.');
+      await page.locator('#calendar-policy').selectOption(reference(3520));
+      await expect(page.locator('#calendar-policy-evidence')).toContainText('Provide the synthetic supplementary attestation');
+      await expect(page.locator('#calendar-policy-evidence')).toContainText('Un justificatif supplémentaire est obligatoire.');
+    } finally { await Promise.all([context.close(), ordinary.context.close()]); }
+  });
+
+  test('audit reasons survive export and the board overview uses only protected data', async ({ browser }) => {
+    const { page, context } = await signedIn(browser, 4, '/bureau/activite');
+    const tokens = JSON.parse(process.env.LDC_A7_SESSIONS);
+    const api = `${process.env.LDC_A7_LIVE_API}/api/v1`;
+    const headers = { Authorization: `Bearer ${tokens[4]}` };
+    const reason = 'Motif de révocation destiné au journal';
+    try {
+      const assigned = await page.request.post(`${api}/role-grants`, { headers, data: {
+        idempotency_key: randomUUID(), person_id: reference(106), role_id: 'synthetic_events', reason: 'Attribution de contrôle',
+      } });
+      expect(assigned.ok()).toBeTruthy();
+      const role = await assigned.json();
+      const revoked = await page.request.post(`${api}/role-grants/${role.id}/revocations`, { headers, data: {
+        idempotency_key: randomUUID(), reason,
+      } });
+      expect(revoked.ok()).toBeTruthy();
+      await page.getByLabel('Opération', { exact: true }).fill('identity.governance.role_revoked');
+      await page.getByRole('button', { name: 'Appliquer les filtres' }).click();
+      await expect(page.getByText(reason, { exact: true })).toBeVisible();
+      const downloading = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Télécharger l’audit JSON' }).click();
+      const exported = JSON.parse(await readFile(await (await downloading).path(), 'utf8'));
+      expect(exported.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ resource_id: role.id, reason }),
+      ]));
+
+      const directory = page.waitForResponse((res) => res.url().endsWith('/api/v1/membership-directory?active_membership=true'));
+      const queue = page.waitForResponse((res) => res.url().endsWith('/api/v1/membership-requests/review-queue'));
+      await page.goto('/#/bureau');
+      const members = await (await directory).json();
+      expect((await queue).ok()).toBeTruthy();
+      await expect(page.getByRole('heading', { name: 'Vue d’ensemble du bureau' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Membres actifs dans l’annuaire' }).locator('..')
+        .getByText(String(members.items.length) + (members.next_after ? '+' : ''), { exact: true })).toBeVisible();
+      await expect(page.getByText('Nadia Ait joined the club')).toHaveCount(0);
+      await page.goto('/#/bureau/rapport');
+      await expect(page.getByText(/reste indisponible en attendant/)).toBeVisible();
+      await expect(page.getByRole('button', { name: /exporter en PDF/i })).toHaveCount(0);
+      await page.goto('/#/membre');
+      await expect(page.getByRole('heading', { name: 'Activité du club', exact: true })).toBeVisible();
+      await expect(page.getByRole('definition').filter({ hasText: /^Active$/ })).toHaveCount(1);
+      await expect(page.getByText('Sortie Lac Noir', { exact: false })).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Afficher mon QR' })).toHaveCount(0);
+    } finally { await context.close(); }
   });
 
   test('privacy confirmation restores focus and the real profile saves language on mobile', async ({ browser }) => {

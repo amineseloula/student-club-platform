@@ -199,16 +199,24 @@ export function CalendarPage() {
   const approved = usePages(api.policies, auth.reload, true, afterCursor);
   const labels = completionCopy(language);
   const [selection, selectYear] = useState('');
+  const [policySelection, selectPolicy] = useState(null);
   const load = useCallback((signal) => api.year(selection, signal), [api, selection]);
   const record = useResource(load, auth.reload, Boolean(selection));
   const confirmation = useConfirmation();
   const mutation = useMutation(auth.reload);
   const models = years.page?.items || [];
   function editForm(year) {
-    const versions = new Map((approved.page?.items || []).map((item) => [item.id, item.version]));
-    if (year?.policy_edition_id && !versions.has(year.policy_edition_id)) versions.set(year.policy_edition_id, year.terms_version);
-    const policies = [...versions].map(([value, label]) => ({ value, label }));
-    return <form className={styles.form} key={`${year?.id ?? 'new'}/${year?.revision ?? 0}`} onSubmit={(event) => {
+    const formKey = `${year?.id ?? 'new'}/${year?.revision ?? 0}`;
+    const versions = new Map((approved.page?.items || []).map((item) => [item.id, item]));
+    if (year?.policy_edition_id && !versions.has(year.policy_edition_id)) {
+      versions.set(year.policy_edition_id, { edition: year.policy_edition_id, version: year.terms_version,
+        evidence_rules: year.evidence_rules, requires_additional_evidence: year.requires_additional_evidence });
+    }
+    const policy = policySelection?.formKey === formKey ? policySelection.id : year?.policy_edition_id || '';
+    const selected = versions.get(policy);
+    const policies = [...versions].map(([value, item]) => ({ value,
+      label: `${labels.policyEdition} ${item.edition} · ${labels.policyTerms} ${item.version}` }));
+    return <form className={styles.form} key={formKey} onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const body = { year_designation: valueOf(data, 'name'), starts_on: data.get('starts_on'), ends_on: data.get('ends_on'),
@@ -231,7 +239,13 @@ export function CalendarPage() {
       <p>{copy.localTime}</p>
       <Field label={copy.lateCriteria} htmlFor="late-criteria"><TextInput id="late-criteria" name="criteria" defaultValue={year?.late_criteria ?? ''} maxLength={2000} /></Field>
       <Field label={copy.policy} htmlFor="calendar-policy" required><Select id="calendar-policy" name="policy" required
-        defaultValue={year?.policy_edition_id || ''} options={[{ value: '', label: copy.select }, ...policies]} /></Field>
+        aria-describedby={selected ? 'calendar-policy-evidence' : undefined}
+        value={policy} onChange={(event) => selectPolicy({ formKey, id: event.target.value })}
+        options={[{ value: '', label: copy.select }, ...policies]} /></Field>
+      {selected && <div id="calendar-policy-evidence" aria-live="polite">
+        {selected.evidence_rules && <p><bdi>{selected.evidence_rules}</bdi></p>}
+        <p>{selected.requires_additional_evidence ? labels.extraEvidenceRequired : labels.noExtraEvidence}</p>
+      </div>}
       <Button type="submit" disabled={mutation.busy || policies.length === 0}>{copy.save}</Button>
     </form>;
   }

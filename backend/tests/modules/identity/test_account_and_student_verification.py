@@ -18,6 +18,17 @@ from app.shared.events import DomainEventV1, EventName
 pytestmark = pytest.mark.postgres
 
 
+async def enroll(api, subject, identifier=None):
+    return await api(
+        "POST",
+        "me/onboarding",
+        subject,
+        json={
+            "institutional_identifier": identifier if identifier is not None else f"enrollment-{subject}",
+        },
+    )
+
+
 async def test_onboarding_requires_signed_confirmed_institutional_identity(api, provider):
     assert (await api("POST", "me/onboarding")).status_code == 401
     assert (await api("POST", "me/onboarding", 101, claims={"aud": "another-service"})).status_code == 401
@@ -30,7 +41,7 @@ async def test_onboarding_requires_signed_confirmed_institutional_identity(api, 
     assert (await api("POST", "me/onboarding", 101)).status_code == 403
     assert (await api("POST", "me/onboarding", 102)).status_code == 403
     assert (await api("GET", "me/account", 103)).json()["availability"] == "unbound"
-    bound = await api("POST", "me/onboarding", 103)
+    bound = await enroll(api, 103)
     assert bound.status_code == 200
     data = bound.json()
     assert data["availability"] == "active" and data["institutional_email_verified"]
@@ -45,7 +56,7 @@ async def test_onboarding_requires_signed_confirmed_institutional_identity(api, 
 
 
 async def test_concurrent_onboarding_creates_one_person_and_audit(api, catalog):
-    responses = await asyncio.gather(*(api("POST", "me/onboarding", 105) for _ in range(8)))
+    responses = await asyncio.gather(*(enroll(api, 105) for _ in range(8)))
     assert all(response.status_code == 200 for response in responses)
     assert len({response.json()["person_id"] for response in responses}) == 1
     person = responses[0].json()["person_id"]
@@ -73,7 +84,7 @@ async def test_concurrent_onboarding_creates_one_person_and_audit(api, catalog):
 
 async def test_profile_updates_are_private_and_revision_checked(api):
     for subject in (106, 107):
-        assert (await api("POST", "me/onboarding", subject)).status_code == 200
+        assert (await enroll(api, subject)).status_code == 200
     initial = (await api("GET", "me/profile", 106)).json()
     updated = await api(
         "PATCH",
@@ -216,7 +227,7 @@ async def decide(api, case, *, reviewer=4, finding="verified", key=None, claims=
 
 async def test_independent_verification_review_and_identifier_collision(api, catalog):
     for person in (108, 109):
-        assert (await api("POST", "me/onboarding", person)).status_code == 200
+        assert (await enroll(api, person)).status_code == 200
     options = await api("GET", "verification-requests/options?language=fr", 108)
     assert "Filière de test" in {program["label"] for program in options.json()["programs"]}
     assert (await submit(api, 108, "009008", program_id=str(uuid4()))).status_code == 422
@@ -323,7 +334,7 @@ async def test_independent_verification_review_and_identifier_collision(api, cat
 
 
 async def test_verified_identifier_correction_history_and_self_review_denial(api):
-    bound = (await api("POST", "me/onboarding", 110)).json()
+    bound = (await enroll(api, 110)).json()
     initial = (await submit(api, 110, "00110")).json()
     assert (await decide(api, initial["id"])).status_code == 200
     rejected = (await submit(api, 110, "00111")).json()
@@ -351,7 +362,7 @@ async def test_verified_identifier_correction_history_and_self_review_denial(api
     after = (await api("GET", "me/account", 110)).json()
     assert after["student_verified"] and after["person_id"] == bound["person_id"]
 
-    other = (await api("POST", "me/onboarding", 113)).json()
+    other = (await enroll(api, 113)).json()
     reuse = (await submit(api, 113, "00110")).json()
     assert (await decide(api, reuse["id"])).status_code == 200
     reused = (await api("GET", "me/student-identifiers", 113)).json()["items"][0]
@@ -369,7 +380,7 @@ async def test_verified_identifier_correction_history_and_self_review_denial(api
 
 async def test_withdrawal_and_retired_academic_editions_preserve_history(api, catalog):
     for subject in (114, 115):
-        assert (await api("POST", "me/onboarding", subject)).status_code == 200
+        assert (await enroll(api, subject)).status_code == 200
     program_id, level_id = (str(fixture_id(n)) for n in (1393, 1394))
     case = (await submit(api, 114, "00114", program_id=program_id, study_level_id=level_id)).json()
     assert case["revision"] == 1 and case["decision_id"] is None
@@ -410,10 +421,12 @@ async def test_audit_failure_rolls_back_binding_and_profile(target, api):
     with pytest.raises(ApiError) as error:
         async with db.transaction() as conn:
             await conn.execute(text("SELECT set_config('ldc_test.fail_identity_audit','on',true)"))
-            await IdentityService(db, conn, identity, str(uuid4())).current(bind=True)
+            await IdentityService(db, conn, identity, str(uuid4())).command(
+                "onboard", {"institutional_identifier": "enrollment-111"}
+            )
     assert error.value.status == 503
     assert (await api("GET", "me/account", 111)).json()["availability"] == "unbound"
-    assert (await api("POST", "me/onboarding", 111)).status_code == 200
+    assert (await enroll(api, 111)).status_code == 200
     with pytest.raises(ApiError) as error:
         async with db.transaction() as conn:
             await conn.execute(text("SELECT set_config('ldc_test.fail_identity_audit','on',true)"))
@@ -433,7 +446,7 @@ async def test_audit_failure_rolls_back_binding_and_profile(target, api):
 async def test_decision_failure_leaves_request_pending(target, api, catalog, cause, subject):
     _, db = target
     reviewer = replace(verified(4), email_confirmed_at=datetime(2020, 1, 1, tzinfo=UTC))
-    assert (await api("POST", "me/onboarding", subject)).status_code == 200
+    assert (await enroll(api, subject)).status_code == 200
     case = (await submit(api, subject, f"77700{subject}")).json()
     with pytest.raises(ApiError) as error:
         async with db.transaction() as conn:

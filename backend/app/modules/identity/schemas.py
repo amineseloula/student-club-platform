@@ -18,6 +18,12 @@ class Command(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
+class Enrollment(Command):
+    institutional_identifier: Annotated[
+        str, StringConstraints(min_length=1, max_length=120, pattern=r"^[^\x00]+$")
+    ]
+
+
 class Profile(BaseModel):
     preferred_name: str | None
     biography: str | None

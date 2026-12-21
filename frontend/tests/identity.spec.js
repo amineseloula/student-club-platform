@@ -11,7 +11,8 @@ async function mockIdentity(page, options = {}) {
   await page.addInitScript(() => {
     if (!localStorage.getItem('ldc-public-language')) localStorage.setItem('ldc-public-language', 'fr');
   });
-  let accountBound = Boolean(options.board);
+  let accountBound = !options.newEnrollment;
+  let enrollmentIdentifier = null;
   let refreshCount = 0;
   let passwordUpdated = false;
   let providerLogout = false;
@@ -124,6 +125,8 @@ async function mockIdentity(page, options = {}) {
     const send = (json, status = 200) => route.fulfill({ json, status });
     if (!request.headers().authorization?.startsWith('Bearer ')) return send({ error: { code: 'unauthenticated' } }, 401);
     if (path === '/me/onboarding') {
+      enrollmentIdentifier = request.postDataJSON()?.institutional_identifier;
+      if (!enrollmentIdentifier) return send({ error: { code: 'identifier_required' } }, 422);
       accountBound = true;
       return send(account());
     }
@@ -179,6 +182,7 @@ async function mockIdentity(page, options = {}) {
     confirmationSent: () => confirmationSent, recoverySent: () => recoverySent,
     refreshCount: () => refreshCount, passwordUpdated: () => passwordUpdated,
     providerLogout: () => providerLogout, decision: () => decision,
+    enrollmentIdentifier: () => enrollmentIdentifier,
   };
 }
 
@@ -234,7 +238,7 @@ async function login(page, email = studentEmail) {
 }
 
 test('signup rejects a lookalike domain and requires the confirmation callback', async ({ page }) => {
-  const mock = await mockIdentity(page);
+  const mock = await mockIdentity(page, { newEnrollment: true });
   await page.goto('/#/inscription');
   await page.getByLabel('Adresse e-mail ESTIN').fill('student@estin.dz.invalid');
   await page.getByLabel('Mot de passe').fill('SyntheticPassword-2026');
@@ -248,6 +252,14 @@ test('signup rejects a lookalike domain and requires the confirmation callback',
   await page.goto('/?auth=confirm&code=synthetic-one-time-code');
   await expect(page).toHaveURL(/\/#\/verification-email$/);
   await expect(page.getByRole('status')).toContainText('adresse e-mail institutionnelle est confirmée');
+  const identifier = page.getByLabel('Matricule ESTIN');
+  await expect(identifier).toBeVisible();
+  await page.getByRole('button', { name: 'Terminer l’inscription' }).click();
+  expect(mock.enrollmentIdentifier()).toBeNull();
+  await identifier.fill('000125/A');
+  await page.getByRole('button', { name: 'Terminer l’inscription' }).click();
+  await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
+  expect(mock.enrollmentIdentifier()).toBe('000125/A');
 });
 
 test('password recovery requires a PKCE callback and signs out after a reset', async ({ page }) => {

@@ -78,3 +78,11 @@ CREATE POLICY lifecycle_test_disposition ON ldc_shared.privacy_disposition FOR S
 CREATE POLICY lifecycle_test_holds ON ldc_shared.retention_hold FOR SELECT TO ldc_fixture_test USING (true);
 CREATE POLICY lifecycle_test_outbox ON ldc_ops.transactional_outbox FOR SELECT TO ldc_fixture_test
     USING (producer_module = 'identity' AND (event_kind LIKE 'account.%' OR event_kind LIKE 'privacy_request.%'));
+
+-- Populate the older representation before upgrading a 033 database to 034.
+INSERT INTO ldc_identity.person(person_id) VALUES ('00000000-0000-4000-8000-000000006421');
+INSERT INTO ldc_identity.account_identity(account_identity_id, institutional_email, mailbox_confirmed_at,
+    access_standing, revoked_at, person_id, provider_namespace, external_subject)
+VALUES ('00000000-0000-4000-8000-000000006422', 'fixture422@estin.dz', now() - interval '5 days',
+    'active', now() - interval '1 day', '00000000-0000-4000-8000-000000006421',
+    'https://auth.fixture.invalid/auth/v1', '00000000-0000-4000-8000-000000000422');

@@ -114,9 +114,8 @@ async def test_succession_inbox_isolates_nominees_and_retains_closed_offers(api)
 async def test_audit_export_matches_authorized_projection(api, catalog):
     after = datetime.now(UTC) - timedelta(seconds=3)
     role = await ok(await api("POST", "role-grants", 4, json=grant()))
-    await ok(
-        await api("POST", f"role-grants/{role['id']}/revocations", 4, json=command(reason="Private reason"))
-    )
+    reason = "Assignment ended after the approved handover"
+    await ok(await api("POST", f"role-grants/{role['id']}/revocations", 4, json=command(reason=reason)))
     filters = {
         "action": "identity.governance.role_revoked",
         "resource": "role_grant",
@@ -125,13 +124,25 @@ async def test_audit_export_matches_authorized_projection(api, catalog):
     route = "governance/audit"
     entry = (await ok(await api("GET", route, 4, params=filters)))["items"][0]
     assert entry["resource_id"] == role["id"] and entry["actor_id"]
-    assert set(entry) == {"id", "actor_id", "occurred_at", "action", "resource", "resource_id", "result"}
+    assert set(entry) == {
+        "id",
+        "actor_id",
+        "occurred_at",
+        "action",
+        "resource",
+        "resource_id",
+        "result",
+        "reason",
+    }
+    assert entry["reason"] == reason
     filters["actor_id"] = entry["actor_id"]
     export = await api("GET", f"{route}/export", 4, params=filters)
     assert export.headers["cache-control"] == "no-store"
     assert export.headers["content-disposition"] == 'attachment; filename="governance-audit.json"'
     assert entry in (await ok(export))["items"]
-    assert "Private reason" not in export.text
+    assert "authority_exercised" not in export.text and "subject_description" not in export.text
+    assigned = await ok(await api("GET", route, 4, params={"action": "identity.governance.role_assigned"}))
+    assert all(item["reason"] is None for item in assigned["items"])
     assert (await api("GET", f"{route}/export", 6, params=filters)).status_code == 403
     async with catalog.connect() as conn:
         assert await conn.scalar(
