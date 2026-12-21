@@ -49,6 +49,7 @@ ERRORS = {
     "conflict": (409, "The record or command has changed. Reload before trying again."),
     "pending_review": (409, "A verification request is already pending."),
     "identifier_conflict": (409, "The identifier cannot be assigned. Review the evidence independently."),
+    "identifier_required": (422, "An institutional identifier is required to finish enrollment."),
     "invalid_vocabulary": (422, "Choose a current academic program and study level."),
     "invalid_input": (422, "The supplied information is invalid."),
     "membership_not_found": (404, "The membership record could not be found."),
@@ -137,8 +138,8 @@ class IdentityService:
             raise ApiError(status, code, message)
         return result
 
-    async def current(self, *, bind: bool = False) -> IdentityContract:
-        result = await self.command("onboard" if bind else "status")
+    async def current(self) -> IdentityContract:
+        result = await self.command("status")
         return self.project(result)
 
     async def authorize_profile_image_parent(self, person_id: UUID) -> UUID:

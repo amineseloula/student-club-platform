@@ -61,7 +61,9 @@ export function createIdentityApi(auth, baseUrl = '', fetcher = globalThis.fetch
       return request(path, { ...options, subject });
     }),
     publicLeadership: (signal) => publicLeadership(baseUrl, signal),
-    onboard: (subject) => request('/me/onboarding', { method: 'POST', subject }),
+    onboard: (subject, identifier) => request('/me/onboarding', {
+      method: 'POST', subject, body: { institutional_identifier: identifier },
+    }),
     account: (subject) => request('/me/account', { subject }),
     profile: (signal) => request('/me/profile', { signal }),
     updateProfile: (body) => request('/me/profile', { method: 'PATCH', body }),

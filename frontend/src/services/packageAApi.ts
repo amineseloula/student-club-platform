@@ -65,8 +65,10 @@ type DirectoryEntry = { id: Ref; display_name: string | null; account_id: Ref | 
 type Offer = SuccessionCase & { outgoing_person_id: Ref; outgoing_name: string | null;
   nominee_name: string | null; current_operator: boolean; proposed_at: DateValue };
 type AuditEntry = { id: Ref; occurred_at: DateValue; action: string; result: string;
-  actor_id: Ref | null; resource: string | null; resource_id: Ref | null };
-type Policy = { id: Ref; version: string; confirmed_at: DateValue; requires_additional_evidence: boolean };
+  actor_id: Ref | null; resource: string | null; resource_id: Ref | null; reason: string | null };
+type Policy = { id: Ref; edition: string; version: string; confirmed_at: DateValue;
+  evidence_rules: string | null; requires_additional_evidence: boolean };
+type ClubSettings = { club_name: string | null; revision: Ref | null; effective_from: DateValue | null };
 type CalendarTerm = { id: Ref; label: string; starts_on: DateValue; ends_on: DateValue };
 type TermInput = Command<Omit<CalendarTerm, 'id'> & { expected_revision: number }>;
 
@@ -79,6 +81,9 @@ export function createPackageAApi(call: Call) {
   const pageAfter = <T>(path: string) => (cursor = '', signal?: AbortSignal) => get<RefPage<T>>(path + cursor, signal);
 
   return {
+    clubSettings: (signal?: AbortSignal) => get<ClubSettings>('/club-settings', signal),
+    saveClubSettings: (body: Command<{ club_name: string; expected_revision: Ref | null }>) =>
+      post<ClubSettings>('/club-settings', body, 'PUT'),
     years: (before = '', signal?: AbortSignal) => get<{ items: MembershipYear[]; next_before: DateValue | null }>(
       `/membership-years${before ? `?${new URLSearchParams({ before })}` : ''}`, signal),
     year: (id: Ref, signal?: AbortSignal) => get<MembershipYear>(`/membership-years/${ref(id)}`, signal),

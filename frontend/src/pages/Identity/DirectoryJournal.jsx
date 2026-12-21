@@ -121,6 +121,7 @@ export function AuditPage() {
       <strong><bdi>{item.action}</bdi></strong>
       <p>{dateLabel(item.occurred_at, language)} · <bdi>{item.result}</bdi></p>
       {item.resource && <p>{labels.resource} · <bdi>{item.resource} {item.resource_id}</bdi></p>}
+      {item.reason && <p>{copy.reason} · <bdi>{item.reason}</bdi></p>}
       {item.actor_id && <><p>{labels.actor} · <bdi>{item.actor_id}</bdi></p>
         <Button variant="ghost" disabled={exportResult.busy} onClick={() => {
           setActor(item.actor_id);

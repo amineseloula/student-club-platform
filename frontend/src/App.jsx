@@ -43,6 +43,7 @@ import SettingsPage from './pages/member/Settings/SettingsPage';
 import RegistrationConfirmedPage from './pages/member/RegistrationConfirmed/RegistrationConfirmedPage';
 import AdminApp from './admin/App';
 import AuthPage from './pages/Auth/AuthPage';
+import ClubSettingsPage from './pages/admin/ClubSettingsPage';
 import { BoardVerificationPage, StudentVerificationPage } from './pages/Identity/VerificationPages';
 import { CalendarPage, MembershipPage, MembershipReviewPage } from './pages/Identity/MembershipWorkspace';
 import { GovernancePage, StrongAuthenticationPage } from './pages/Identity/GovernanceWorkspace';
@@ -67,6 +68,7 @@ const ROUTES = [
   // Authentication and status pages (Pages 10–17)
   { path: '/connexion', type: 'auth', mode: 'login' },
   { path: '/inscription', type: 'auth', mode: 'signup' },
+  { path: '/inscription/identifiant', type: 'auth', mode: 'enroll' },
   { path: '/mot-de-passe-oublie', type: 'auth', mode: 'forgot' },
   { path: '/reinitialiser-mot-de-passe', type: 'auth', mode: 'reset' },
   { path: '/verification-email', type: 'auth', mode: 'confirm' },
@@ -131,7 +133,7 @@ const ROUTES = [
   { path: '/bureau/pages', type: 'admin', adminPage: 'pages-site', breadcrumbTitle: 'Pages du site' },
   { path: '/bureau/activite', type: 'identity', capabilities: [scopes.audit], component: AuditPage },
   { path: '/bureau/rapport', type: 'admin', adminPage: 'rapport-annuel', breadcrumbTitle: 'Rapport annuel' },
-  { path: '/bureau/parametres', type: 'admin', adminPage: 'parametres-club', breadcrumbTitle: 'Paramètres du club' },
+  { path: '/bureau/parametres', type: 'identity', capabilities: [scopes.clubSettings], component: ClubSettingsPage },
 
   // Treasurer area (Pages 42–48)
   { path: '/administration', type: 'admin', adminPage: 'vue-financiere', breadcrumbTitle: 'Vue financière' },

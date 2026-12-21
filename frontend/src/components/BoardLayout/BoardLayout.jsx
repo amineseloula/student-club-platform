@@ -42,6 +42,7 @@ export default function BoardLayout({ activePage = 'overview', breadcrumbTitle =
   const actions = [
     [scopes.membership, 'applications', copy.applications, 'candidatures', 'file'],
     [scopes.calendar, 'calendar', copy.calendar, 'calendrier', 'calendar'],
+    [scopes.clubSettings, 'club-settings', labels.clubSettings, 'parametres', 'pencil'],
     [scopes.accounts, 'accounts', labels.accounts, 'membres', 'users'],
     [scopes.directory, 'directory', labels.directory, 'membres', 'users'],
     [scopes.audit, 'activity', labels.journal, 'activite', 'file'],

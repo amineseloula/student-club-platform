@@ -10,7 +10,7 @@ export function AuthProvider({ children, service = authService, api = identityAp
   const [callback, setCallback] = useState(null);
   const generation = useRef(0);
 
-  const resolveSession = useCallback(async (session, bind = false) => {
+  const resolveSession = useCallback(async (session, interactive = false) => {
     const turn = ++generation.current;
     const apply = (value) => {
       if (turn === generation.current) setState(value);
@@ -28,16 +28,15 @@ export function AuthProvider({ children, service = authService, api = identityAp
       const subject = session.user.id;
       setState((current) => current.subject && current.subject !== subject
         ? { ...signedOut, phase: 'loading' } : current);
-      const account = await (bind ? api.onboard(subject) : api.account(subject));
-      // A confirmation delivered while the application was closed can leave a verified but unbound session.
-      const current = account.availability === 'unbound' && !bind ? await api.onboard(subject) : account;
+      const current = await api.account(subject);
       const active = current.availability === 'active';
+      const enrollment = current.availability === 'unbound';
       const assurance = active && service.assurance ? await service.assurance().catch(() => null) : null;
       const value = {
         account: current,
-        phase: active ? 'active' : 'blocked',
+        phase: active ? 'active' : enrollment ? 'enrollment' : 'blocked',
         user: active ? { id: current.person_id, name: session.user.email, email: session.user.email } : null,
-        subject: active ? subject : null,
+        subject: active || enrollment ? subject : null,
         assurance,
         error: null,
       };
@@ -49,7 +48,7 @@ export function AuthProvider({ children, service = authService, api = identityAp
       } else {
         apply({ ...signedOut, phase: 'blocked', error: error.code || 'unavailable' });
       }
-      if (bind) throw error;
+      if (interactive) throw error;
       return signedOut;
     }
   }, [api, service]);
@@ -94,6 +93,19 @@ export function AuthProvider({ children, service = authService, api = identityAp
 
   const login = async (email, password) => {
     const result = await resolveSession(await service.login(email, password), true);
+    if (result.phase === 'enrollment') return null;
+    if (result.phase !== 'active') throw new IdentityError(result.account?.availability || 'forbidden');
+    return result.user;
+  };
+
+  const finishEnrollment = async (identifier) => {
+    const subject = state.subject;
+    if (state.phase !== 'enrollment' || !subject) throw new IdentityError('unauthenticated');
+    const account = await api.onboard(subject, identifier);
+    if (account.availability !== 'active') throw new IdentityError(account.availability);
+    const session = await service.session();
+    if (session?.user.id !== subject) throw new IdentityError('unauthenticated');
+    const result = await resolveSession(session, true);
     if (result.phase !== 'active') throw new IdentityError(result.account?.availability || 'forbidden');
     return result.user;
   };
@@ -112,6 +124,7 @@ export function AuthProvider({ children, service = authService, api = identityAp
     isAuthenticated: state.phase === 'active',
     isBoardMember: Boolean(state.account?.management_available),
     login,
+    finishEnrollment,
     signup: service.signup,
     recover: service.recover,
     reset: service.reset,

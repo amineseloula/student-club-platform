@@ -10,6 +10,8 @@ export default function AuthForm({ mode, onSignedIn, onNavigate }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const resetAllowed = auth.phase === 'recovery' && !auth.callback?.error;
+  const enrolling = auth.phase === 'enrollment' && ['login', 'signup', 'confirm', 'enroll'].includes(mode)
+    && (mode !== 'confirm' || !auth.callback?.error);
 
   async function submit(event) {
     event.preventDefault();
@@ -19,8 +21,12 @@ export default function AuthForm({ mode, onSignedIn, onNavigate }) {
     setBusy(true);
     setError('');
     try {
-      if (mode === 'login') onSignedIn?.(await auth.login(email, password));
-      if (mode === 'signup') {
+      if (enrolling) {
+        onSignedIn?.(await auth.finishEnrollment(values.get('identifier')));
+      } else if (mode === 'login') {
+        const user = await auth.login(email, password);
+        if (user) onSignedIn?.(user);
+      } else if (mode === 'signup') {
         await auth.signup(email, password);
         setSuccess(t.sent);
       }
@@ -39,6 +45,19 @@ export default function AuthForm({ mode, onSignedIn, onNavigate }) {
     }
   }
 
+  if (enrolling) return <form className={styles.form} onSubmit={submit}>
+    <p role="status">{t.confirmed} {t.enrollmentNotice}</p>
+    {error && <p role="alert">{message(error)}</p>}
+    <label>{t.identifier}<input name="identifier" type="text" dir="ltr" autoComplete="off" required maxLength={120} /></label>
+    <button type="submit" disabled={busy}>{busy ? t.busy : t.enroll}</button>
+    <button type="button" disabled={busy} onClick={async () => {
+      try { await auth.logout(); } catch (failure) { setError(failure.code || 'auth_failed'); }
+    }}>{t.logout}</button>
+  </form>;
+  if (mode === 'enroll') {
+    if (auth.phase === 'loading') return <p role="status">{t.busy}</p>;
+    return <a href={auth.isAuthenticated ? '#/membre/profil' : '#/connexion'}>{auth.isAuthenticated ? t.profile : t.login}</a>;
+  }
   if (success) return <p className={styles.success} role="status">{success} <a href="#/connexion" onClick={onNavigate}>{t.login}</a></p>;
   if (mode === 'confirm') {
     const errorCode = auth.callback?.error || auth.error || (auth.phase === 'blocked' && auth.account?.availability);
@@ -56,6 +75,7 @@ export default function AuthForm({ mode, onSignedIn, onNavigate }) {
   }
 
   return <form className={styles.form} onSubmit={submit}>
+    {mode === 'signup' && <p>{t.signupEnrollment}</p>}
     {error && <p role="alert">{message(error)}</p>}
     {mode !== 'reset' && <label>{t.email}<input name="email" type="email" dir="ltr" autoComplete="username" required maxLength={73} /></label>}
     {mode !== 'forgot' && <label>{mode === 'reset' ? t.newPassword : t.password}

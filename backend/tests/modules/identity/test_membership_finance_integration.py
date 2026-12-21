@@ -13,6 +13,7 @@ from app.modules.finance.service import FinanceService
 from app.shared.events import DomainEventV1, EventName
 
 from .test_account_and_student_verification import decide as decide_identifier
+from .test_account_and_student_verification import enroll
 from .test_account_and_student_verification import submit as submit_identifier
 from .test_membership_lifecycle import CURRENT, confirmed, decision, review, submit
 
@@ -113,7 +114,7 @@ async def test_concurrent_membership_approval_replays_the_authoritative_charge(a
     assert correction.status_code == 200, correction.text
     assert (await decide_identifier(api, correction.json()["id"])).status_code == 200
 
-    assert (await api("POST", "me/onboarding", 416)).status_code == 200
+    assert (await enroll(api, 416)).status_code == 200
     later = await submit_identifier(api, 416, former_text)
     assert later.status_code == 200, later.text
     assert (await decide_identifier(api, later.json()["id"])).status_code == 200

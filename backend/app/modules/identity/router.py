@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.dependencies.auth import AuthenticatedIdentity, IdentityConnection, required_permission
 from app.modules.identity.schemas import (
     BoardVerificationCase,
+    Enrollment,
     IdentifierAssignment,
     Profile,
     ProfileUpdate,
@@ -40,8 +41,8 @@ def page_result(items: list, window: PageWindow, timestamp_field: str) -> dict:
 
 
 @router.post("/me/onboarding", response_model=IdentityContract)
-async def onboard(service: Service):
-    return await service.current(bind=True)
+async def onboard(service: Service, body: Enrollment | None = None):
+    return service.project(await service.command("onboard", body.model_dump() if body else None))
 
 
 @router.get("/me/account", response_model=IdentityContract)
