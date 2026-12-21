@@ -131,6 +131,8 @@ class Allocation(BaseModel):
     adjusts: UUID | None = None
     correction_reason: str | None = None
     live: bool = True
+    # Round 2: money paid back by refunds from this allocation (exact DZD).
+    returned: str = "0.00"
 
 
 class Receipt(BaseModel):
@@ -148,6 +150,8 @@ class Receipt(BaseModel):
     # Audit E-A05: held, allocated and available money never overlap.
     held: str = "0.00"
     available: str | None = None
+    # Round 2: money paid back from this receipt, kept apart from what is allocated.
+    returned: str = "0.00"
     reconciliations: list["Reconciliation"] = []
 
 
@@ -281,6 +285,9 @@ class RefundPortion(BaseModel):
     verified: bool
     authorized: str
     returned: str
+    # Audit E-A06 (round 2): the current treasury reconciliation this money stands on; none means it cannot
+    # be authorized or paid back yet.
+    reconciliation_id: UUID | None = None
 
 
 class RefundExecution(BaseModel):
@@ -465,7 +472,8 @@ class RevisionCreate(Command):
     limit: Money
     reason: Note
     # Audit E-A10: the revision count the editor saw; a newer revision makes this edit a conflict.
-    expected_revisions: int | None = Field(default=None, ge=1, le=999999)
+    # Round 2: required, so a stale client cannot skip the check by leaving it out.
+    expected_revisions: int = Field(ge=1, le=999999)
 
 
 class LevelAmounts(BaseModel):

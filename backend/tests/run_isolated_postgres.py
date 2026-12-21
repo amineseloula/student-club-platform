@@ -52,6 +52,7 @@ def migration_files():
         "20261220002200_finance_audit_callers_fees_holds.sql",
         "20261220002300_finance_audit_reconciliation_corrections.sql",
         "20261220002400_finance_audit_statements_exports.sql",
+        "20261220002500_finance_audit_round2_refunds_fees.sql",
         "20261220003000_roles_permissions_governance.sql",
         "20261220003100_account_lifecycle_and_privacy.sql",
         "20261220003200_identity_cross_package_contracts.sql",

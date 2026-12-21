@@ -225,8 +225,19 @@ async def test_posting_rechecks_current_verification(api, finance):
     assert posted["posting_id"]
 
 
+async def reconcile(api, receipt_id, allocation_ids, amount):
+    """The treasury records which allocated money this is (D037), the basis of any refund."""
+    body = key() | {
+        "fund_status": "allocated",
+        "amount": amount,
+        "allocation_ids": allocation_ids,
+        "instructions": "Synthetic: matched to the named debts",
+    }
+    return await ok(await api("POST", f"finance/receipts/{receipt_id}/reconciliations", TREASURER, json=body))
+
+
 async def test_refunds_need_reconciled_money(api, finance):
-    """E-A06: authorization and payout require money the treasury verifies now."""
+    """E-A06: authorization and payout need a current, recorded treasury reconciliation, not verification alone."""
     event = await event_obligation(finance, 9)
     paid = await ok(
         await api(
@@ -248,7 +259,7 @@ async def test_refunds_need_reconciled_money(api, finance):
         )
     )
     portion = review["portions"][0]["id"]
-    assert review["portions"][0]["verified"] is False
+    assert (review["portions"][0]["verified"], review["portions"][0]["reconciliation_id"]) == (False, None)
     decide = f"finance/refund-reviews/{review['id']}/decisions"
     body = {
         "decision": "authorized",
@@ -262,8 +273,15 @@ async def test_refunds_need_reconciled_money(api, finance):
         await api("POST", decide, PRESIDENT, json=key() | {"decision": "declined", "reason": "x"})
     ).status_code == 200
 
-    # Once verified, the same review can be authorized.
+    # Round 2: verified money that the treasury has not reconciled is still refused (the original defect).
     await verify(api, paid["id"], allocations)
+    unreconciled = await api("POST", decide, PRESIDENT, json=key() | body)
+    assert unreconciled.status_code == 409 and code(unreconciled) == "unreconciled_funds"
+
+    # With a recorded reconciliation of this allocation, the review can be authorized.
+    basis = await reconcile(api, paid["id"], allocations, "800")
+    shown = await ok(await api("GET", f"finance/refund-reviews/{review['id']}", TREASURER))
+    assert shown["portions"][0]["reconciliation_id"] == basis["id"]
     decided = await ok(await api("POST", decide, PRESIDENT, json=key() | body))
     decision_id = next(d["id"] for d in decided["decisions"] if d["decision"] == "authorized")
 
@@ -278,8 +296,27 @@ async def test_refunds_need_reconciled_money(api, finance):
     pay = f"finance/refund-decisions/{decision_id}/executions"
     stopped = await api("POST", pay, TREASURER, json=payout)
     assert stopped.status_code == 409 and code(stopped) == "unreconciled_funds"
+    # Verifying again is not enough: the reconciliation is older than the newest verification.
     await verify(api, paid["id"], allocations)
-    assert (await api("POST", pay, TREASURER, json=key() | payout)).status_code == 200
+    stale = await api("POST", pay, TREASURER, json=key() | payout)
+    assert stale.status_code == 409 and code(stale) == "unreconciled_funds"
+    # A new reconciliation is evidence the authorizer never saw, so the old decision still cannot be paid.
+    await reconcile(api, paid["id"], allocations, "800")
+    unseen = await api("POST", pay, TREASURER, json=key() | payout)
+    assert unseen.status_code == 409 and code(unseen) == "unreconciled_funds"
+    # A new decision on the current evidence (within the 300 still unauthorized) can be paid.
+    again = body | {"shares": [{"portion_id": portion, "amount": "300"}]}
+    renewed = await ok(await api("POST", decide, PRESIDENT, json=key() | again))
+    renewed_id = [d["id"] for d in renewed["decisions"] if d["decision"] == "authorized"][-1]
+    # The money goes back after the new decision, so the payout time is after it too.
+    payout_300 = payout | {
+        "shares": [{"portion_id": portion, "amount": "300"}],
+        "returned_at": datetime.now(UTC).isoformat(),
+    }
+    paid_back = await api(
+        "POST", f"finance/refund-decisions/{renewed_id}/executions", TREASURER, json=key() | payout_300
+    )
+    assert paid_back.status_code == 200, paid_back.text
 
 
 async def test_budget_reductions_and_posting_rechecks(api, catalog):
@@ -316,8 +353,11 @@ async def test_budget_reductions_and_posting_rechecks(api, catalog):
         extra = {} if expected is None else {"expected_revisions": expected}
         return key() | {"limit": limit, "reason": "Synthetic revision"} | extra
 
+    # Round 2 (E-A10): an edit that does not say which revision it saw is refused, so it cannot skip the check.
+    blind = await api("POST", revise, TREASURER, json=revision("700"))
+    assert blind.status_code == 422
     # E-A10: a reduction below the 600 already reserved is refused; a reduction above it is allowed.
-    below = await api("POST", revise, TREASURER, json=revision("599"))
+    below = await api("POST", revise, TREASURER, json=revision("599", expected=1))
     assert below.status_code == 409 and code(below) == "budget_exceeded"
     await ok(await api("POST", revise, TREASURER, json=revision("700", expected=1)))
     # An edit made from an outdated view (it saw one revision, there are two now) is a conflict.
@@ -329,7 +369,7 @@ async def test_budget_reductions_and_posting_rechecks(api, catalog):
             "POST", f"finance/movements/{spent['id']}/posting-decisions", PRESIDENT, json=posting("approved")
         )
     )
-    assert code(await api("POST", revise, TREASURER, json=revision("550"))) == "budget_exceeded"
+    assert code(await api("POST", revise, TREASURER, json=revision("550", expected=3))) == "budget_exceeded"
 
     # E-A07: D withdraws the proof after submission; posting is refused until a cleared proof exists.
     withdrawn = await ok(

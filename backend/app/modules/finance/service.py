@@ -68,7 +68,7 @@ ERRORS = {
     "verification_changed": (409, "The payment verification changed since submission. Submit it again."),
     "unreconciled_funds": (
         409,
-        "Only verified money, or money reconciled with authorized instructions, can be refunded or moved.",
+        "Refunds need a current treasury reconciliation; moving money needs an authorized one.",
     ),
     "hold_required": (409, "An event debt needs a live seat hold with an open payment window."),
     "policy_pending": (409, "This step waits for a finance policy that is not approved yet."),

@@ -84,8 +84,9 @@ def level(budget, category_id, event_id=None):
     return found if event_id is None else next(e for e in found["events"] if e["event_id"] == event_id)
 
 
-async def revise(api, level_id, limit):
-    body = key() | {"limit": limit, "reason": "Synthetic revision"}
+async def revise(api, level_id, limit, expected=1):
+    # Round 2 (E-A10): every edit names the revision count it was made from.
+    body = key() | {"limit": limit, "reason": "Synthetic revision", "expected_revisions": expected}
     return await api("POST", f"finance/budget-levels/{level_id}/revisions", TREASURER, json=body)
 
 

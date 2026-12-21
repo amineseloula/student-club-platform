@@ -235,3 +235,17 @@ CREATE POLICY finance_fixture_seat_read ON ldc_event.seat_reservation FOR SELECT
 CREATE POLICY finance_fixture_seat_expire ON ldc_event.seat_reservation FOR UPDATE TO ldc_fixture_test
     USING (seat_reservation_id = '00000000-0000-4000-8000-000000003220')
     WITH CHECK (seat_reservation_id = '00000000-0000-4000-8000-000000003220');
+
+-- Audit round 2 (E-A01): a synthetic future year whose fee edition the race test closes twice at once. No
+-- membership term uses it, so no other suite's fee lookup changes.
+INSERT INTO ldc_identity.academic_year(academic_year_id,year_designation,starts_on,ends_on)
+VALUES (pg_temp.fixture_id(906),'Synthetic fee race year',current_date+3000,current_date+3365);
+
+-- Audit round 2 (E-A02): student 157 holds a seat on event 3005 that has no payment deadline. Finance must not
+-- assess a debt from it.
+INSERT INTO ldc_event.event_registration(event_registration_id,requested_at,registration_standing,eligibility_finding,
+    cancelled_at,event_id,admission_policy_id,event_schedule_id,student_identity_id)
+VALUES (pg_temp.fixture_id(3123),now()-interval '1 day','held','eligible',NULL,pg_temp.fixture_id(3005),
+        pg_temp.fixture_id(3007),pg_temp.fixture_id(3006),pg_temp.fixture_id(357));
+INSERT INTO ldc_event.seat_reservation(seat_reservation_id,allocated_at,quoted_amount,payment_due,event_registration_id)
+VALUES (pg_temp.fixture_id(3224),now()-interval '1 day',1500,NULL,pg_temp.fixture_id(3123));
