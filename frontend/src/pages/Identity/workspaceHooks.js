@@ -4,6 +4,8 @@ import { useIdentityCopy } from '../../context/useIdentityCopy';
 import { nextCursor } from '../../services/identityApi';
 import { workspaceCopy } from './workspaceCopy';
 
+export { dateLabel, timestamp } from './clubCalendar';
+
 export function useWorkspace() {
   const auth = useAuth();
   const { language, t, message } = useIdentityCopy();
@@ -121,14 +123,8 @@ export function useMutation(reload) {
 
 export function useConfirmation() {
   const [action, setAction] = useState(null);
-  return { action, confirm: (title, run, description) => setAction({ title, run, description }), close: () => setAction(null) };
+  return { action, confirm: (title, run, description, trigger = document.activeElement) =>
+    setAction({ title, run, description, trigger }), close: () => setAction(null) };
 }
 
-export function dateLabel(value, language, dateOnly = false) {
-  if (!value) return '—';
-  return dateOnly ? new Date(`${value}T00:00:00Z`).toLocaleDateString(language, { timeZone: 'UTC' })
-    : new Date(value).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-export const timestamp = (value) => value ? new Date(value).toISOString() : null;
 export const uuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';

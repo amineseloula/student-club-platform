@@ -41,7 +41,7 @@ const labels = {
   lateCloses: ['Late intake closes', 'Clôture des candidatures tardives', 'غلق باب الترشح المتأخر'],
   lateCriteria: ['Late application criteria', 'Critères de candidature tardive', 'معايير الترشح المتأخر'],
   policy: ['Approved policy edition', 'Version approuvée des conditions', 'النسخة المعتمدة من الشروط'],
-  localTime: ['Enter times in your device’s time zone.', 'Saisissez les heures dans le fuseau de votre appareil.', 'أدخل الأوقات حسب المنطقة الزمنية لجهازك.'],
+  localTime: ['Enter times in the club’s time zone (Africa/Algiers).', 'Saisissez les heures dans le fuseau du club (Africa/Algiers).', 'أدخل الأوقات حسب المنطقة الزمنية للنادي (Africa/Algiers).'],
   governance: ['Governance', 'Gouvernance', 'الحوكمة'],
   roles: ['Role catalogue', 'Catalogue des rôles', 'دليل الأدوار'],
   permissions: ['Permission catalogue', 'Catalogue des permissions', 'دليل الصلاحيات'],

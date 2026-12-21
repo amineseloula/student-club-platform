@@ -1,16 +1,18 @@
 import { expect, test } from '@playwright/test';
 import process from 'node:process';
+import { clubDateTime } from '../src/pages/Identity/clubCalendar.js';
 
 const live = Boolean(process.env.LDC_A7_LIVE_API);
 const reference = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-async function signedIn(browser, subject, route, viewport) {
-  const context = await browser.newContext({ viewport });
+async function signedIn(browser, subject, route, viewport, timezoneId) {
+  const context = await browser.newContext({ viewport, timezoneId });
   const token = JSON.parse(process.env.LDC_A7_SESSIONS)[subject];
   const user = { id: reference(subject), email: `fixture${subject}@estin.dz`, email_confirmed_at: '2020-01-01T00:00:00Z' };
   await context.addInitScript(({ token, user }) => {
     if (location.hostname !== '127.0.0.1' || localStorage.getItem('ldc-browser-fixture-started')) return;
     localStorage.setItem('ldc-browser-fixture-started', '1');
+    localStorage.setItem('ldc-public-language', 'fr');
     localStorage.setItem('ldc-auth-session', JSON.stringify({
       access_token: token, refresh_token: 'browser-fixture-refresh', token_type: 'bearer',
       expires_at: Math.floor(Date.now() / 1000) + 260, expires_in: 260, user,
@@ -165,6 +167,100 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     await owner.context.close();
   });
 
+  test('legacy journal and club settings offer no simulated actions', async ({ browser }) => {
+    const { context, page } = await signedIn(browser, 4, '/bureau/activite');
+    try {
+      await expect(page.getByRole('heading', { name: 'Journal d’activité de la gouvernance' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /exporter/i })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Mon espace membre', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
+      await expect(page.getByRole('main').getByText('fixture4@estin.dz', { exact: true }).first()).toBeVisible();
+      await page.goto('/#/bureau/parametres');
+      await expect(page.getByRole('heading', { name: 'Paramètres du club' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Enregistrer', exact: true })).toHaveCount(0);
+      await page.getByRole('link', { name: 'Calendrier universitaire', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Calendrier universitaire' })).toBeVisible();
+    } finally { await context.close(); }
+  });
+
+  test('privacy confirmation restores focus and the real profile saves language on mobile', async ({ browser }) => {
+    const { context, page } = await signedIn(browser, 318, '/membre/compte', { width: 320, height: 844 });
+    let writes = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/me/privacy-requests')) writes++;
+    });
+    try {
+      for (const width of [320, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 });
+        const trigger = page.getByRole('button', { name: 'Demander la suppression du compte' });
+        const dialog = page.getByRole('dialog', { name: 'Demander la suppression du compte' });
+        await trigger.focus();
+        await page.keyboard.press('Enter');
+        const cancel = dialog.getByRole('button', { name: 'Annuler', exact: true });
+        await expect(cancel).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(dialog.getByRole('button', { name: 'Confirmer l’action' })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(cancel).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(trigger).toBeFocused();
+        await expect(page.getByRole('button', { name: 'AR', exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+      expect(writes).toBe(0);
+      await page.goto('/#/membre/parametres');
+      await page.setViewportSize({ width: 320, height: 844 });
+      const save = page.waitForResponse((response) => response.request().method() === 'PATCH' && response.url().endsWith('/api/v1/me/profile'));
+      await page.getByRole('main').getByRole('button', { name: 'AR', exact: true }).click();
+      const response = await save;
+      expect(response.ok()).toBeTruthy();
+      expect(response.request().postDataJSON()).toEqual({ expected_revision: expect.any(Number), preferred_language_code: 'ar' });
+      await expect(page.getByRole('status')).toHaveText('تم حفظ اللغة المفضلة.');
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'الإعدادات' })).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    } finally { await context.close(); }
+  });
+
+  test('calendar uses the same Algiers input in both browser zones and preserves timestamp precision', async ({ browser }) => {
+    const algiers = await signedIn(browser, 4, '/bureau/calendrier', undefined, 'Africa/Algiers');
+    const losAngeles = await signedIn(browser, 4, '/bureau/calendrier', undefined, 'America/Los_Angeles');
+    try {
+      for (const { page } of [algiers, losAngeles]) {
+        const read = page.waitForResponse((response) => response.request().method() === 'GET'
+          && response.url().endsWith(`/api/v1/membership-years/${reference(904)}`));
+        await page.locator('#calendar-year').selectOption(reference(904));
+        const year = await (await read).json();
+        const opening = page.locator('#applications_open');
+        await expect(opening).not.toHaveValue('');
+        expect(new Date(`${await opening.inputValue()}Z`).toISOString()).toBe(`${clubDateTime(year.applications_open)}Z`);
+        const roundTrip = await page.evaluate(async () => {
+          const { clubDateTime, timestamp } = await import('/src/pages/Identity/clubCalendar.js');
+          const original = '2039-12-31T23:15:23.123456Z';
+          return [timestamp('2040-01-01T00:15:23.123'), clubDateTime(original), timestamp(clubDateTime(original), original)];
+        });
+        expect(roundTrip).toEqual(['2039-12-31T23:15:23.123Z', '2040-01-01T00:15:23.123', '2039-12-31T23:15:23.123456Z']);
+        const save = page.waitForResponse((response) => response.request().method() === 'PUT'
+          && response.url().endsWith(`/api/v1/membership-years/${reference(904)}`));
+        await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+        await confirm(page, 'Enregistrer');
+        const response = await save;
+        expect(response.ok()).toBeTruthy();
+        expect(response.request().postDataJSON()).toMatchObject({
+          expected_revision: year.revision, applications_open: year.applications_open,
+          applications_close: year.applications_close, late_opening: year.late_opening, late_closing: year.late_closing,
+        });
+      }
+    } finally {
+      await algiers.context.close();
+      await losAngeles.context.close();
+    }
+  });
+
   test('governance uses live grants and an exact-date handover without exposing publication tools', async ({ browser }, info) => {
     test.setTimeout(65_000);
     const president = await signedIn(browser, 4, '/membre/gouvernance');
@@ -187,10 +283,7 @@ test.describe('Package A against FastAPI and PostgreSQL 17.12', () => {
     await president.page.locator('#nominee').fill(reference(106));
     await president.page.locator('#nomination-reason').fill('Passation synthétique');
     const start = Date.now() + 12_000;
-    const local = (time) => {
-      const date = new Date(time);
-      return new Date(time - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
-    };
+    const local = (time) => clubDateTime(time).slice(0, 19);
     await president.page.locator('#mandate-start').fill(local(start));
     await president.page.locator('#offer-cutoff').fill(local(start + 22_000));
     await president.page.locator('#mandate-end').fill(local(start + 27_000));

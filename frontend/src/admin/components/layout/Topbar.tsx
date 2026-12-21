@@ -1,15 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, Check, ChevronRight, LogOut, Menu, RefreshCw, User } from 'lucide-react';
-import { AdminSpace, AppNotification, LanguageCode, PageId } from '../../types/ldc';
+import { AdminSpace, AppNotification, PageId } from '../../types/ldc';
+import LanguageSwitcher from '../../../components/LanguageSwitcher/LanguageSwitcher';
+import { useAuth } from '../../../context/useAuth';
+import { useIdentityCopy } from '../../../context/useIdentityCopy';
 
 interface TopbarProps {
   breadcrumbLabel: string;
   activeSpace: AdminSpace;
-  language: LanguageCode;
   notifications: AppNotification[];
   onToggleMobileMenu: () => void;
   onSwitchSpace: (space: AdminSpace) => void;
-  onChangeLanguage: (lang: LanguageCode) => void;
   onNavigate: (page: PageId, space?: AdminSpace) => void;
   onMarkAllRead: () => void;
   onMarkNotificationRead: (id: string) => void;
@@ -19,16 +20,16 @@ interface TopbarProps {
 export const Topbar: React.FC<TopbarProps> = ({
   breadcrumbLabel,
   activeSpace,
-  language,
   notifications,
   onToggleMobileMenu,
   onSwitchSpace,
-  onChangeLanguage,
   onNavigate,
   onMarkAllRead,
   onMarkNotificationRead,
   onLogout,
 }) => {
+  const { user } = useAuth();
+  const { t } = useIdentityCopy();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -86,23 +87,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           <RefreshCw className="w-3 h-3 opacity-70" />
         </button>
 
-        {/* Language selector FR / AR / EN */}
-        <div className="hidden md:flex items-center rounded-xl border border-[#E6D9C4] bg-white p-0.5">
-          {(['FR', 'AR', 'EN'] as LanguageCode[]).map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              onClick={() => onChangeLanguage(lang)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                language === lang
-                  ? 'bg-[#F4ECDD] text-[#203F52]'
-                  : 'text-[#7C8F9B] hover:text-[#203F52]'
-              }`}
-            >
-              {lang}
-            </button>
-          ))}
-        </div>
+        <LanguageSwitcher />
 
         {/* Notifications */}
         <div className="relative" ref={notifRef}>
@@ -182,25 +167,23 @@ export const Topbar: React.FC<TopbarProps> = ({
               setProfileOpen((prev) => !prev);
               setNotifOpen(false);
             }}
+            aria-label={t.account}
+            aria-expanded={profileOpen}
             className="flex items-center gap-2.5 pl-1 pr-1.5 py-1 rounded-xl hover:bg-[#FBF8F2] transition cursor-pointer"
           >
             <div className="w-9 h-9 rounded-full bg-[#3D9563] text-white text-xs font-bold flex items-center justify-center shrink-0">
-              AM
+              {user?.email.slice(0, 2).toUpperCase() ?? 'LDC'}
             </div>
             <div className="hidden sm:block text-left leading-tight">
-              <div className="text-xs font-bold text-[#203F52]">Amine Meziane</div>
-              <div className="text-[11px] text-[#6D818E]">
-                {activeSpace === 'tresorier' ? 'Trésorier' : 'Bureau'}
-              </div>
+              <div className="text-xs font-bold text-[#203F52]">{t.account}</div>
             </div>
             <ChevronRight className="w-4 h-4 text-[#7C8F9B] hidden sm:block" />
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E6D9C4] rounded-2xl shadow-elevated overflow-hidden z-40 animate-fade-slide">
+            <div className="absolute end-0 mt-2 w-64 bg-white border border-[#E6D9C4] rounded-2xl shadow-elevated overflow-hidden z-40 animate-fade-slide">
               <div className="px-4 py-3 border-b border-[#E6D9C4]/70 bg-[#FBF8F2]">
-                <div className="text-sm font-bold text-[#203F52]">Amine Meziane</div>
-                <div className="text-xs text-[#6D818E]">a.meziane@estin.dz · Mandat 2024–2025</div>
+                <bdi className="break-all text-sm font-bold text-[#203F52]">{user?.email}</bdi>
               </div>
 
               <div className="p-2 space-y-1">
@@ -249,7 +232,7 @@ export const Topbar: React.FC<TopbarProps> = ({
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#203F52] hover:bg-[#F7F3E9] cursor-pointer"
                 >
                   <User className="w-4 h-4 text-[#6D818E]" />
-                  <span>Mon espace membre</span>
+                  <span>{t.profile}</span>
                 </button>
                 <button
                   type="button"
@@ -260,7 +243,7 @@ export const Topbar: React.FC<TopbarProps> = ({
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#E74732] hover:bg-[#FDECE9]/50 cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>Déconnexion</span>
+                  <span>{t.logout}</span>
                 </button>
               </div>
             </div>

@@ -3,6 +3,7 @@ import BoardLayout from '../../components/BoardLayout/BoardLayout';
 import MemberLayout from '../../components/MemberLayout/MemberLayout';
 import { useAuth } from '../../context/useAuth';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
+import { CLUB_TIME_ZONE, dateLabel } from './clubCalendar';
 import { nextCursor } from '../../services/identityApi';
 import styles from './VerificationPages.module.css';
 
@@ -157,7 +158,7 @@ export function StudentVerificationPage() {
       <h2>{t.history}</h2>
       <Records list={history} retry={refresh}>{(item) => <article key={item.id}>
         <strong>{t[item.status] || item.status}</strong> · <bdi>{item.submitted_identifier}</bdi>
-        <p>{new Date(item.submitted_at).toLocaleDateString(language)}</p>
+        <p>{new Date(item.submitted_at).toLocaleDateString(language, { timeZone: CLUB_TIME_ZONE })}</p>
         {item.finding_basis && <p>{item.finding_basis}</p>}
         {item.status === 'pending' && <button type="button" disabled={busy} onClick={() => withdraw(item.id)}>
           {t.withdrawRequest}
@@ -167,8 +168,8 @@ export function StudentVerificationPage() {
     <section className={styles.card}>
       <h2>{t.identifiers}</h2>
       <Records list={assignments} retry={refresh}>{(item) => <article key={item.id}>
-        <bdi>{item.identifier}</bdi> · <time dateTime={item.valid_from}>{new Date(item.valid_from).toLocaleDateString(language)}</time>
-        {item.valid_until && <> – <time dateTime={item.valid_until}>{new Date(item.valid_until).toLocaleDateString(language)}</time></>}
+        <bdi>{item.identifier}</bdi> · <time dateTime={item.valid_from}>{new Date(item.valid_from).toLocaleDateString(language, { timeZone: CLUB_TIME_ZONE })}</time>
+        {item.valid_until && <> – <time dateTime={item.valid_until}>{new Date(item.valid_until).toLocaleDateString(language, { timeZone: CLUB_TIME_ZONE })}</time></>}
       </article>}</Records>
     </section>
   </div></MemberLayout>;
@@ -200,7 +201,7 @@ function ReviewItem({ item, decided }) {
 
   return <article className={styles.card}>
     <h2><bdi>{item.submitted_identifier}</bdi></h2>
-    <p>{new Date(item.submitted_at).toLocaleString(language)}</p>
+    <p>{dateLabel(item.submitted_at, language)}</p>
     {item.program_label && <p>{t.program} · {item.program_label}</p>}
     {item.study_level_label && <p>{t.level} · {item.study_level_label}</p>}
     <p>{item.evidence_description}</p>

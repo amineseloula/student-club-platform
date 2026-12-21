@@ -5,6 +5,7 @@ import PublicLayout from './components/PublicLayout/PublicLayout';
 import RequireAccount from './components/RequireAccount/RequireAccount';
 import RequireBoardAuth from './components/RequireBoardAuth/RequireBoardAuth';
 import { AuthProvider } from './context/AuthContext';
+import { LocaleProvider } from './context/LocaleProvider';
 import { matchRoute, useHashPath } from './router/hashRouter';
 
 // Public Pages (Pages 1–9)
@@ -266,7 +267,7 @@ function AppContent() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <LocaleProvider><AppContent /></LocaleProvider>
     </AuthProvider>
   );
 }

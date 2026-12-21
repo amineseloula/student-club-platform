@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AdminSpace, AppNotification, LanguageCode, PageId } from '../../types/ldc';
+import { AdminSpace, AppNotification, PageId } from '../../types/ldc';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 
@@ -7,12 +7,9 @@ interface DashboardLayoutProps {
   activeSpace: AdminSpace;
   activePage: PageId;
   breadcrumbLabel: string;
-  language: LanguageCode;
-  pendingCandidatesCount: number;
   notifications: AppNotification[];
   onSwitchSpace: (space: AdminSpace) => void;
   onNavigate: (page: PageId, space?: AdminSpace) => void;
-  onChangeLanguage: (lang: LanguageCode) => void;
   onMarkAllRead: () => void;
   onMarkNotificationRead: (id: string) => void;
   onLogout: () => void;
@@ -23,12 +20,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   activeSpace,
   activePage,
   breadcrumbLabel,
-  language,
-  pendingCandidatesCount,
   notifications,
   onSwitchSpace,
   onNavigate,
-  onChangeLanguage,
   onMarkAllRead,
   onMarkNotificationRead,
   onLogout,
@@ -39,12 +33,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   return (
     <div
       className="min-h-screen flex bg-[#F7F3E9] text-[#203F52]"
-      dir={language === 'AR' ? 'rtl' : 'ltr'}
     >
       <Sidebar
         activeSpace={activeSpace}
         activePage={activePage}
-        pendingCandidatesCount={pendingCandidatesCount}
         isOpenMobile={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={(page) => onNavigate(page)}
@@ -55,11 +47,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         <Topbar
           breadcrumbLabel={breadcrumbLabel}
           activeSpace={activeSpace}
-          language={language}
           notifications={notifications}
           onToggleMobileMenu={() => setMobileMenuOpen(true)}
           onSwitchSpace={onSwitchSpace}
-          onChangeLanguage={onChangeLanguage}
           onNavigate={onNavigate}
           onMarkAllRead={onMarkAllRead}
           onMarkNotificationRead={onMarkNotificationRead}

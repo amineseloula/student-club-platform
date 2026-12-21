@@ -24,7 +24,8 @@ function RoleActions({ roles, refresh }) {
       const fields = new FormData(form);
       const body = { person_id: fields.get('person'), role_id: fields.get('role'), reason: fields.get('reason'),
         starts_at: timestamp(fields.get('role-start')), ends_at: timestamp(fields.get('role-end')) };
-      confirmation.confirm(copy.grant, () => mutation.run('grant', body, api.grantRole, () => { form.reset(); refresh(); }));
+      confirmation.confirm(copy.grant, () => mutation.run('grant', body, api.grantRole, () => { form.reset(); refresh(); }),
+        undefined, event.nativeEvent.submitter);
     }}>
       <ReferenceInput label={copy.subjectRef} id="role-person" name="person" />
       <Field label={copy.role} htmlFor="role-id" required><Select id="role-id" name="role" required defaultValue=""
@@ -53,7 +54,7 @@ function GrantItem({ grant, roles, revoke, refresh }) {
         event.preventDefault();
         const body = { reason: new FormData(event.currentTarget).get('reason') };
         confirmation.confirm(copy.revokeGrant, () => mutation.run(grant.id, body,
-          (values) => api.revokeRole(grant.id, values), refresh));
+          (values) => api.revokeRole(grant.id, values), refresh), undefined, event.nativeEvent.submitter);
       }}>
         <ReasonInput id={`revoke-${grant.id}`} label={copy.reason} />
         <Button variant="danger" type="submit" disabled={mutation.busy}>{copy.revokeGrant}</Button>
@@ -75,7 +76,7 @@ function Nomination({ onCreated }) {
       offer_expires: timestamp(fields.get('offer-cutoff')) };
     confirmation.confirm(copy.nominate, () => mutation.run('succession.nominate', body, api.nomination, (created) => {
       form.reset(); onCreated(created);
-    }));
+    }), undefined, event.nativeEvent.submitter);
   }}>
     <ReferenceInput id="nominee" label={copy.subjectRef} name="person" />
     <div className={styles.grid}>
@@ -106,8 +107,8 @@ function SuccessionDetails({ item, refresh }) {
   const accepted = item.status === 'accepted';
   const canInstall = !nominee && item.confirmed_at && hasScope(auth.account, scopes.succession);
   const dates = { starts_at: item.starts_at, ends_at: item.ends_at, offer_expires: item.offer_expires };
-  const send = (title, action, body) => confirmation.confirm(title,
-    () => mutation.run(`${item.id}/${title}`, body, (values) => action(item.id, values), refresh));
+  const send = (title, action, body, trigger) => confirmation.confirm(title,
+    () => mutation.run(`${item.id}/${title}`, body, (values) => action(item.id, values), refresh), undefined, trigger);
   return <Card title={copy.succession}>
     <p role="status"><strong>{copy[item.status] || item.status}</strong></p>
     <dl className={styles.facts}>
@@ -124,18 +125,20 @@ function SuccessionDetails({ item, refresh }) {
     }}>{copy.copyReference}</Button>{copyStatus && <p role="status">{copyStatus}</p>}</div>}
     {accepted && now < Date.parse(item.starts_at) && <p>{copy.pendingHandover}</p>}
     <div className={styles.actions}>
-      {canRespond && <><Button disabled={mutation.busy} onClick={() => send(copy.accept, api.respondSuccession, { ...dates, response: 'accept' })}>{copy.accept}</Button>
+      {canRespond && <><Button disabled={mutation.busy} onClick={(event) => send(copy.accept, api.respondSuccession,
+        { ...dates, response: 'accept' }, event.currentTarget)}>{copy.accept}</Button>
         <Button variant="secondary" onClick={() => setDeclining(!declining)}>{copy.decline}</Button></>}
       {accepted && open && nominee && !item.confirmed_at && <Button disabled={mutation.busy}
-        onClick={() => send(copy.confirmHandover, api.confirmSuccession, dates)}>{copy.confirmHandover}</Button>}
+        onClick={(event) => send(copy.confirmHandover, api.confirmSuccession, dates, event.currentTarget)}>{copy.confirmHandover}</Button>}
       {accepted && open && canInstall && <Button disabled={mutation.busy}
-        onClick={() => send(copy.install, api.installSuccession, dates)}>{copy.install}</Button>}
+        onClick={(event) => send(copy.install, api.installSuccession, dates, event.currentTarget)}>{copy.install}</Button>}
       <Button variant="ghost" disabled={mutation.busy} onClick={() => mutation.run(`${item.id}/check`, {},
         (body) => api.checkSuccession(item.id, body), refresh)}>{copy.reviewStatus}</Button>
     </div>
     {declining && canRespond && <form className={styles.form} onSubmit={(event) => {
       event.preventDefault();
-      send(copy.decline, api.respondSuccession, { response: 'decline', reason: new FormData(event.currentTarget).get('reason') });
+      send(copy.decline, api.respondSuccession, { response: 'decline', reason: new FormData(event.currentTarget).get('reason') },
+        event.nativeEvent.submitter);
     }}><ReasonInput id="decline-reason" label={copy.reason} /><Button variant="danger" type="submit" disabled={mutation.busy}>{copy.decline}</Button></form>}
     <CommandFeedback mutation={mutation} /><Confirmation confirmation={confirmation} />
   </Card>;
