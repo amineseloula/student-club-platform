@@ -8,6 +8,9 @@ const sampleCase = { id: '00000000-0000-4000-8000-000000000395', status: 'pendin
 const reviewPermission = { permission: 'identity.verification.review', operation: 'review', scope: 'student_verification' };
 
 async function mockIdentity(page, options = {}) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('ldc-public-language')) localStorage.setItem('ldc-public-language', 'fr');
+  });
   let accountBound = Boolean(options.board);
   let refreshCount = 0;
   let passwordUpdated = false;
@@ -18,7 +21,8 @@ async function mockIdentity(page, options = {}) {
   let decision = '';
   let submitted = null;
   const sentKeys = new Set();
-  let profile = { preferred_name: null, biography: null, profile_contact: null, preferred_language_code: null, revision: 1 };
+  const blankProfile = { preferred_name: null, biography: null, profile_contact: null, preferred_language_code: null, revision: 1 };
+  const profiles = new Map([[studentEmail, blankProfile], [secondEmail, { ...blankProfile, preferred_name: 'Deuxième profil' }]]);
   let user = {
     id: userId, email: studentEmail, email_confirmed_at: '2026-01-01T00:00:00Z', aud: 'authenticated',
     factors: options.board ? [{ id: 'factor-id', factor_type: 'totp', status: 'verified' }] : [],
@@ -31,7 +35,7 @@ async function mockIdentity(page, options = {}) {
   const account = () => ({
     availability: options.availability || (accountBound ? 'active' : 'unbound'),
     person_id: user.id, institutional_email_verified: true, student_verified: decision === 'verified',
-    club_identity: false, active_membership: false, dues_satisfied: null,
+    club_identity: Boolean(options.member), active_membership: Boolean(options.member), dues_satisfied: null,
     permissions: options.board && aal2 ? [reviewPermission] : [],
     management_available: Boolean(options.board && aal2),
     review_mfa_required: Boolean(options.board && !aal2),
@@ -62,7 +66,8 @@ async function mockIdentity(page, options = {}) {
     if (url.pathname.endsWith('/token')) {
       if (body.email === secondEmail) {
         user = { ...user, id: '00000000-0000-4000-8000-000000000126', email: secondEmail };
-        profile = { preferred_name: 'Deuxième profil', biography: null, profile_contact: null, preferred_language_code: null, revision: 1 };
+      } else if (body.email === studentEmail) {
+        user = { ...user, id: userId, email: studentEmail };
       }
       if (url.searchParams.get('grant_type') === 'refresh_token') refreshCount += 1;
       if (url.searchParams.get('grant_type') === 'pkce') {
@@ -101,10 +106,13 @@ async function mockIdentity(page, options = {}) {
     if (path === '/me/account') return send(account());
     if (path === '/me/profile') {
       if (options.refresh && refreshCount === 0) return send({ error: { code: 'unauthenticated' } }, 401);
+      const profile = profiles.get(user.email);
       if (request.method() === 'PATCH') {
         const { expected_revision, ...changes } = request.postDataJSON();
         expect(expected_revision).toBe(profile.revision);
-        profile = { ...profile, ...changes, revision: profile.revision + 1 };
+        const updated = { ...profile, ...changes, revision: profile.revision + 1 };
+        profiles.set(user.email, updated);
+        return send(updated);
       }
       return send(profile);
     }
@@ -274,4 +282,45 @@ test('suspended account is kept outside protected routes', async ({ page }) => {
   await page.goto('/#/membre/profil');
   await expect(page.getByRole('alert')).toContainText('compte est suspendu');
   await expect(page.getByRole('heading', { name: 'Mon profil' })).toHaveCount(0);
+});
+
+test('public privacy explains pending policy and offers a mobile locale selector', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await page.goto('/#/confidentialite');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.getByRole('heading', { name: 'Privacy requests' })).toBeVisible();
+  await expect(page.getByText(/institutional approval is still required/i)).toBeVisible();
+  await expect(page.getByText(/withdraw a request while it is pending/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Account and privacy' })).toHaveAttribute('href', '#/membre/compte');
+  await expect(page.locator('main').getByText(/24 months|7 working days/i)).toHaveCount(0);
+  await expect(page.locator('main a[href^="mailto:"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'AR', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'طلبات الخصوصية' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+  await page.getByRole('button', { name: 'FR', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Demandes de confidentialité' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+});
+
+test('guest and account language stay separate when users sign out and switch accounts', async ({ page }) => {
+  await mockIdentity(page, { member: true });
+  await login(page);
+  await expect(page.getByRole('heading', { name: 'Mon profil', exact: true })).toBeVisible();
+  await page.goto('/#/membre/parametres');
+  const settings = page.getByRole('main').getByRole('group', { name: 'Langue de l’interface' });
+  await settings.getByRole('button', { name: 'AR', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('تم حفظ اللغة المفضلة.');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+  await page.getByRole('main').getByRole('button', { name: 'تسجيل الخروج' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  await login(page, secondEmail);
+  await expect(page.getByRole('heading', { name: 'Deuxième profil' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  await page.getByRole('button', { name: 'Se déconnecter' }).click();
+  await login(page, studentEmail);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+  await expect(page.getByRole('heading', { name: 'ملفي الشخصي' })).toBeVisible();
 });

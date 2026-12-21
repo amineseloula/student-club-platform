@@ -1,13 +1,6 @@
 import { useAuth } from '../../context/useAuth';
-import { useIdentityCopy } from '../../context/useIdentityCopy';
+import LanguageSwitcher from '../LanguageSwitcher/LanguageSwitcher';
 import styles from './MemberHeader.module.css';
-
-// Arabic is written right-to-left, so the whole page direction changes with the language.
-function applyPageLanguage(lang) {
-  const page = document.documentElement;
-  page.dir = lang === 'AR' ? 'rtl' : 'ltr';
-  page.lang = lang.toLowerCase();
-}
 
 export default function MemberHeader({
   breadcrumbTitle = 'Tableau de bord',
@@ -18,7 +11,6 @@ export default function MemberHeader({
   userName,
 }) {
   const { user } = useAuth();
-  const { language } = useIdentityCopy();
   const displayName = userName || user?.name || 'LDC';
 
   return (
@@ -49,19 +41,7 @@ export default function MemberHeader({
           {roleBadge}
         </span>
 
-        <div className={styles.langPill}>
-          {['FR', 'AR', 'EN'].map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              className={`${styles.langBtn} ${language === lang.toLowerCase() ? styles.langBtnActive : ''}`}
-              aria-pressed={language === lang.toLowerCase()}
-              onClick={() => applyPageLanguage(lang)}
-            >
-              {lang}
-            </button>
-          ))}
-        </div>
+        <LanguageSwitcher />
 
         <div className={styles.notificationWrapper}>
           <a

@@ -1,0 +1,40 @@
+.picker { position: relative; flex: none; }
+
+.options {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #aab6bd;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.options button {
+  min-inline-size: 1.75rem;
+  min-block-size: 2.25rem;
+  padding-inline: 0.25rem;
+  border: 0;
+  border-radius: 0.65rem;
+  color: #203b4d;
+  background: transparent;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.options button[aria-pressed='true'] { color: #fff; background: #203b4d; }
+.options button:focus-visible { outline: 2px solid #203b4d; outline-offset: 2px; }
+.options button:disabled { cursor: wait; }
+
+.error {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 0.4rem);
+  z-index: 1;
+  inline-size: min(13rem, 65vw);
+  padding: 0.5rem;
+  border: 1px solid #8b2738;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: #8b2738;
+  font-size: 0.8rem;
+}

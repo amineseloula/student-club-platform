@@ -25,9 +25,9 @@ export function AccountPage() {
     </Card>
     <Card title={copy.deleteRequest}>
       <p>{copy.deletionExplanation}</p>
-      {requests.page && !pending && <div><Button variant="danger" disabled={mutation.busy} onClick={() => confirmation.confirm(
+      {requests.page && !pending && <div><Button variant="danger" disabled={mutation.busy} onClick={(event) => confirmation.confirm(
         copy.deleteRequest, () => mutation.run('privacy.submit', { scope: 'account' }, api.submitPrivacy, requests.refresh),
-        copy.deletionExplanation,
+        copy.deletionExplanation, event.currentTarget,
       )}>{copy.deleteRequest}</Button></div>}
       <CommandFeedback mutation={mutation} />
     </Card>
@@ -37,7 +37,7 @@ export function AccountPage() {
         event.preventDefault();
         const reason = new FormData(event.currentTarget).get('reason');
         confirmation.confirm(copy.withdrawRequest, () => mutation.run(`${item.id}/withdraw`, { reason },
-          (body) => api.withdrawPrivacy(item.id, body), requests.refresh));
+          (body) => api.withdrawPrivacy(item.id, body), requests.refresh), undefined, event.nativeEvent.submitter);
       }}><ReasonInput id={`withdraw-${item.id}`} label={copy.reason} />
         <Button type="submit" disabled={mutation.busy}>{copy.withdrawRequest}</Button></form></details>}
     </>}</Results>
@@ -68,7 +68,8 @@ export function PrivacyReviewPage() {
         const outcome = data.get('outcome');
         const body = { outcome, reason: data.get('reason') };
         confirmation.confirm(copy[outcome], () => mutation.run(`${item.id}/${outcome}`, body,
-          (values) => api.decidePrivacy(item.id, values), () => { queue.refresh(); request.refresh(); }), copy.staffApprovalHint);
+          (values) => api.decidePrivacy(item.id, values), () => { queue.refresh(); request.refresh(); }),
+        copy.staffApprovalHint, event.nativeEvent.submitter);
       }}>
         <p>{copy.staffApprovalHint}</p>
         <Field label={copy.basis} htmlFor="privacy-outcome" required><Select id="privacy-outcome" name="outcome" required defaultValue=""
@@ -111,7 +112,7 @@ export function LifecyclePage({ params }) {
             const values = { standing, reason: data.get('reason'), expected_transition_id: account.last_transition_id };
             confirmation.confirm(title, () => mutation.run(`${account.account_id}/${standing}`, values,
               (body) => api.transition(account.account_id, body), () => { status.refresh(); history.refresh(); }),
-            standing === 'revoked' ? copy.revokeExplanation : undefined);
+            standing === 'revoked' ? copy.revokeExplanation : undefined, event.nativeEvent.submitter);
           }}>
           <Field label={copy.account} htmlFor="transition-kind" required><Select id="transition-kind" name="standing" defaultValue="" required
             options={[{ value: '', label: copy.select }, account.standing === 'active'

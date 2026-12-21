@@ -1,8 +1,12 @@
 import styles from './Footer.module.css';
 import clubLogo from '../../assets/logo.jpg';
+import { useIdentityCopy } from '../../context/useIdentityCopy';
+
+const privacyLinks = { en: 'Privacy requests', fr: 'Demandes de confidentialité', ar: 'طلبات الخصوصية' };
 
 export default function Footer({ onLoginClick, onJoinClick }) {
   const currentYear = new Date().getFullYear();
+  const { language } = useIdentityCopy();
 
   return (
     <footer className={styles.footer} id="contact">
@@ -124,7 +128,7 @@ export default function Footer({ onLoginClick, onJoinClick }) {
         <div className={styles.bottomBar}>
           <p>© {currentYear} LDC — Club Étudiant ESTIN. Tous droits réservés.</p>
           <div className={styles.legalLinks}>
-            <a href="#/confidentialite">Politique de confidentialité</a>
+            <a href="#/confidentialite">{privacyLinks[language]}</a>
             <span aria-hidden="true">·</span>
             <a href="#/contact">Contact</a>
           </div>

@@ -38,7 +38,6 @@ export default function ProfilePage() {
         preferred_name: form.get('preferred_name').trim() || null,
         biography: form.get('biography').trim() || null,
         profile_contact: form.get('profile_contact').trim() || null,
-        preferred_language_code: form.get('preferred_language_code') || null,
       }));
       setSaved(true);
       setEditing(false);
@@ -80,9 +79,6 @@ export default function ProfilePage() {
             <label>{t.name}<input name="preferred_name" defaultValue={profile.preferred_name || ''} maxLength={120} /></label>
             <label>{t.biography}<textarea name="biography" defaultValue={profile.biography || ''} maxLength={2000} rows={3} /></label>
             <label>{t.contact}<input name="profile_contact" defaultValue={profile.profile_contact || ''} maxLength={254} /></label>
-            <label>{t.language}<select name="preferred_language_code" defaultValue={profile.preferred_language_code || ''}>
-              <option value="">—</option><option value="en">English</option><option value="fr">Français</option><option value="ar">العربية</option>
-            </select></label>
             <button type="submit" className={styles.primaryButton} disabled={busy}>{busy ? t.busy : t.save}</button>
           </form> : <div className={styles.details}>
             <div><span>{t.email}</span><strong dir="ltr">{user.email}</strong></div>
@@ -99,6 +95,7 @@ export default function ProfilePage() {
           </div>
           <div className={styles.statCard}><h2>{t.member}</h2><p>{membership}</p><a href="#/membre/adhesion">{copy.membership}</a></div>
           <div className={styles.statCard}><a href="#/membre/compte">{copy.privacy}</a></div>
+          {account.active_membership && <div className={styles.statCard}><a href="#/membre/parametres">{t.interfaceLanguage}</a></div>}
         </aside>
       </div>}
       {saved && <div className={styles.toast} role="status">{t.saved}</div>}

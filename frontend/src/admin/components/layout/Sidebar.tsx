@@ -29,7 +29,6 @@ interface NavItem {
 interface SidebarProps {
   activeSpace: AdminSpace;
   activePage: PageId;
-  pendingCandidatesCount: number;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   onNavigate: (page: PageId) => void;
@@ -39,7 +38,6 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeSpace,
   activePage,
-  pendingCandidatesCount,
   isOpenMobile,
   onCloseMobile,
   onNavigate,
@@ -68,7 +66,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'bureau-candidatures',
       label: 'Candidatures',
       icon: FileText,
-      badge: pendingCandidatesCount,
     },
     { id: 'bureau-budget', label: 'Budget', icon: Wallet },
     { id: 'bureau-messages', label: 'Messages contact', icon: Bell },
@@ -165,20 +162,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Bottom Mandate Card & Member Links */}
+      {/* Member links */}
       <div className="px-4 pt-3 pb-4 mt-auto space-y-3">
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
-          <div className="text-[10px] text-[#8DA5B5] font-medium">Mandat 2024–2025</div>
-          <div className="text-xs font-bold text-white mt-0.5">
-            {activeSpace === 'tresorier'
-              ? 'Trésorier · accès autorisé'
-              : 'Bureau · accès autorisé'}
-          </div>
-          <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full w-[78%] rounded-full bg-[#F5B400]" />
-          </div>
-        </div>
-
         <div className="border-t border-white/10 pt-2.5 space-y-1">
           <button
             type="button"
@@ -186,11 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onNavigate('mon-espace-membre');
               onCloseMobile();
             }}
-            className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-[13px] transition cursor-pointer ${
-              activePage === 'mon-espace-membre'
-                ? 'bg-[#2C4E63] text-white font-semibold'
-                : 'text-[#B8CAD6] hover:bg-white/[0.06] hover:text-white'
-            }`}
+            className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-[13px] text-[#B8CAD6] hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
           >
             <User className="w-4 h-4 text-[#92ABBA]" />
             <span>Mon espace membre</span>

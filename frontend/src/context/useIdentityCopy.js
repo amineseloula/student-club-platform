@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLocale } from './useLocale';
 
 const labels = {
   en: {
@@ -22,6 +22,7 @@ const labels = {
     approve: 'Approve', reject: 'Reject', decided: 'Decision recorded.', next: 'Load more',
     mfa: 'Verify your authenticator code', mfaCode: 'Authenticator code', access: 'Access to this page is restricted.',
     cancel: 'Cancel', edit: 'Edit profile', mfaVerified: 'MFA verified',
+    interfaceLanguage: 'Interface language', languageSaved: 'Language preference saved.', settings: 'Settings',
   },
   fr: {
     login: 'Se connecter', signup: 'Créer un compte', forgot: 'Envoyer un lien de réinitialisation',
@@ -45,6 +46,7 @@ const labels = {
     basis: 'Justification de la décision', approve: 'Approuver', reject: 'Refuser', decided: 'Décision enregistrée.',
     next: 'Afficher plus', mfa: 'Valider le code d’authentification', mfaCode: 'Code d’authentification',
     access: 'L’accès à cette page est restreint.', cancel: 'Annuler', edit: 'Modifier le profil', mfaVerified: 'MFA validée',
+    interfaceLanguage: 'Langue de l’interface', languageSaved: 'Langue préférée enregistrée.', settings: 'Paramètres',
   },
   ar: {
     login: 'تسجيل الدخول', signup: 'إنشاء حساب', forgot: 'إرسال رابط إعادة التعيين', reset: 'تعيين كلمة مرور جديدة',
@@ -68,6 +70,7 @@ const labels = {
     basis: 'مبرر القرار', approve: 'موافقة', reject: 'رفض', decided: 'تم تسجيل القرار.',
     next: 'عرض المزيد', mfa: 'التحقق من رمز المصادقة', mfaCode: 'رمز المصادقة',
     access: 'الوصول إلى هذه الصفحة مقيّد.', cancel: 'إلغاء', edit: 'تعديل الملف الشخصي', mfaVerified: 'تم التحقق من المصادقة المتعددة',
+    interfaceLanguage: 'لغة الواجهة', languageSaved: 'تم حفظ اللغة المفضلة.', settings: 'الإعدادات',
   },
 };
 
@@ -111,14 +114,7 @@ const messages = {
 };
 
 export function useIdentityCopy() {
-  const [language, setLanguage] = useState(() => document.documentElement.lang.toLowerCase());
-  useEffect(() => {
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => setLanguage(root.lang.toLowerCase()));
-    observer.observe(root, { attributeFilter: ['lang'] });
-    return () => observer.disconnect();
-  }, []);
-  const locale = Object.hasOwn(labels, language) ? language : 'en';
+  const { language: locale } = useLocale();
   return {
     language: locale,
     t: labels[locale],

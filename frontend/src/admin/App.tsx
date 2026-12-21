@@ -1,13 +1,13 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { DashboardLayout } from './components/layout/DashboardLayout';
-import { ConfirmationDialog } from './components/ui/ConfirmationDialog';
-import { LdcLogo } from './components/ui/LdcLogo';
-import { PrimaryButton } from './components/ui/Buttons';
+import { useAuth } from '../context/useAuth';
+import { useIdentityCopy } from '../context/useIdentityCopy';
+import { Confirmation } from '../pages/Identity/Workspace';
+import { useConfirmation } from '../pages/Identity/workspaceHooks';
 import { ReceiptModal, ReceiptModalData } from './components/ui/ReceiptModal';
 import { ToastContainer } from './components/ui/ToastContainer';
 import {
   INITIAL_BUDGET_HISTORY,
-  INITIAL_CANDIDATES,
   INITIAL_CONTACT_MESSAGES,
   INITIAL_EVENT_BUDGETS,
   INITIAL_GALLERY_ALBUMS,
@@ -35,12 +35,10 @@ import { TransactionsPage } from './pages/treasurer/TransactionsPage';
 import {
   AdminSpace,
   AppNotification,
-  ClubCandidate,
   ContactMessage,
   GalleryAlbum,
   GalleryPhoto,
   GeneratedReport,
-  LanguageCode,
   MembershipFee,
   NewsArticle,
   PageId,
@@ -78,9 +76,10 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
   const firstPage = initialPage ?? 'vue-financiere';
   const [activeSpace, setActiveSpace] = useState<AdminSpace>(bureauInitialPages.includes(firstPage) ? 'bureau' : 'tresorier');
   const [activePage, setActivePage] = useState<PageId>(firstPage);
-  const [language, setLanguage] = useState<LanguageCode>('FR');
-  const [isLoggedOut, setIsLoggedOut] = useState(false);
-  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const { logout } = useAuth();
+  const { t, message } = useIdentityCopy();
+  const logoutConfirmation = useConfirmation();
+  const [logoutError, setLogoutError] = useState('');
 
   // Domain state
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
@@ -92,7 +91,6 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
   const [albums, setAlbums] = useState<GalleryAlbum[]>(INITIAL_GALLERY_ALBUMS);
   const [siteContent, setSiteContent] = useState<SiteContentState>(INITIAL_SITE_CONTENT);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
-  const [candidates, setCandidates] = useState<ClubCandidate[]>(INITIAL_CANDIDATES);
   const [messages, setMessages] = useState<ContactMessage[]>(INITIAL_CONTACT_MESSAGES);
 
   // UI overlays
@@ -127,6 +125,14 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
   };
 
   const handleNavigate = (page: PageId, space?: AdminSpace) => {
+    if (page === 'mon-espace-membre') {
+      window.location.hash = '/membre/profil';
+      return;
+    }
+    if (page === 'bureau-membres' || page === 'bureau-candidatures') {
+      window.location.hash = page === 'bureau-membres' ? '/bureau/membres' : '/bureau/candidatures';
+      return;
+    }
     if (space && space !== activeSpace) {
       setActiveSpace(space);
     }
@@ -238,39 +244,11 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
     pushToast('Photo retirée', 'L’album a été mis à jour.', 'info');
   };
 
-  const pendingCandidatesCount = useMemo(
-    () => candidates.filter((c) => c.status === 'en_attente').length + 3,
-    [candidates]
-  );
-
-  if (isLoggedOut) {
-    return (
-      <div className="min-h-screen bg-[#F7F3E9] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-[#E6D9C4] rounded-2xl p-8 text-center shadow-elevated animate-fade-slide">
-          <div className="flex justify-center mb-4">
-            <LdcLogo size="lg" />
-          </div>
-          <h1 className="font-editorial text-2xl font-bold text-[#203F52]">
-            Session déconnectée
-          </h1>
-          <p className="text-sm text-[#6D818E] mt-2">
-            Vous avez quitté l'espace d'administration Club LDC by ESTIN.
-          </p>
-          <div className="mt-6">
-            <PrimaryButton
-              className="w-full"
-              onClick={() => {
-                setIsLoggedOut(false);
-                pushToast('Reconnecté', 'Bienvenue, Amine Meziane.');
-              }}
-            >
-              Se reconnecter en tant qu'Amine Meziane
-            </PrimaryButton>
-          </div>
-        </div>
-        <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
-      </div>
-    );
+  function confirmLogout() {
+    logoutConfirmation.confirm(t.logout, async () => {
+      setLogoutError('');
+      try { await logout(); } catch { setLogoutError('unavailable'); }
+    });
   }
 
   return (
@@ -279,23 +257,9 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
         activeSpace={activeSpace}
         activePage={activePage}
         breadcrumbLabel={BREADCRUMBS[activePage]}
-        language={language}
-        pendingCandidatesCount={pendingCandidatesCount}
         notifications={notifications}
         onSwitchSpace={handleSwitchSpace}
         onNavigate={handleNavigate}
-        onChangeLanguage={(lang) => {
-          setLanguage(lang);
-          pushToast(
-            `Langue : ${lang}`,
-            lang === 'FR'
-              ? 'Interface affichée en français.'
-              : lang === 'AR'
-                ? 'Aperçu RTL activé (libellés FR conservés en démonstration).'
-                : 'English selector active (FR reference copy preserved).',
-            'info'
-          );
-        }}
         onMarkAllRead={() => {
           setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
           pushToast('Notifications lues', 'Toutes les alertes ont été marquées comme lues.', 'info');
@@ -305,8 +269,9 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
             prev.map((n) => (n.id === id ? { ...n, read: true } : n))
           )
         }
-        onLogout={() => setLogoutConfirmOpen(true)}
+        onLogout={confirmLogout}
       >
+        {logoutError && <p role="alert">{message(logoutError)}</p>}
         {/* Treasurer Space Pages */}
         {activePage === 'vue-financiere' && (
           <FinancialDashboardPage
@@ -410,7 +375,7 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
         )}
 
         {activePage === 'parametres-club' && (
-          <ClubSettingsPage onNotify={pushToast} />
+          <ClubSettingsPage />
         )}
 
         {activePage === 'journal-activite' && <ActivityLogPage />}
@@ -437,30 +402,15 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
         {(activePage === 'bureau-overview' ||
           activePage === 'bureau-evenements' ||
           activePage === 'bureau-annonces' ||
-          activePage === 'bureau-membres' ||
-          activePage === 'bureau-candidatures' ||
           activePage === 'bureau-budget' ||
-          activePage === 'bureau-messages' ||
-          activePage === 'mon-espace-membre') && (
+          activePage === 'bureau-messages') && (
           <BureauExtraPages
             page={activePage}
             articles={articles}
             albums={albums}
             events={INITIAL_EVENT_BUDGETS}
-            members={members}
-            candidates={candidates}
             messages={messages}
             onNavigate={handleNavigate}
-            onUpdateCandidate={(id, status) => {
-              setCandidates((prev) =>
-                prev.map((c) => (c.id === id ? { ...c, status } : c))
-              );
-              pushToast(
-                status === 'acceptee' ? 'Candidature acceptée' : 'Candidature refusée',
-                undefined,
-                status === 'acceptee' ? 'success' : 'info'
-              );
-            }}
             onMarkMessageRead={(id) =>
               setMessages((prev) =>
                 prev.map((m) => (m.id === id ? { ...m, unread: false } : m))
@@ -479,15 +429,7 @@ export function App({ initialPage }: { initialPage?: PageId } = {}) {
         }
       />
 
-      <ConfirmationDialog
-        isOpen={logoutConfirmOpen}
-        onClose={() => setLogoutConfirmOpen(false)}
-        onConfirm={() => setIsLoggedOut(true)}
-        title="Déconnexion"
-        message="Voulez-vous fermer votre session administrateur LDC ?"
-        confirmLabel="Se déconnecter"
-        tone="navy"
-      />
+      <Confirmation confirmation={logoutConfirmation} />
 
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
     </>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import BoardLayout from '../../components/BoardLayout/BoardLayout';
 import MemberLayout from '../../components/MemberLayout/MemberLayout';
 import Button from '../../components/Button/Button';
@@ -65,18 +65,30 @@ export function ReasonInput({ id, label, required = true, name = 'reason' }) {
 export function Confirmation({ confirmation }) {
   const { copy } = useWorkspace();
   const dialog = useRef(null);
+  const descriptionId = useId();
   const action = confirmation.action;
   useEffect(() => {
-    if (action && !dialog.current.open) dialog.current.showModal();
+    if (action && !dialog.current.open) {
+      dialog.current.showModal();
+      dialog.current.querySelector('button').focus();
+    }
   }, [action]);
   if (!action) return null;
-  return <dialog ref={dialog} className={styles.dialog} aria-label={action.title}
-    onCancel={() => confirmation.close()} onClose={() => confirmation.close()}>
+
+  function finish(run) {
+    dialog.current.close();
+    if (action.trigger?.isConnected) action.trigger.focus();
+    confirmation.close();
+    if (run) void action.run();
+  }
+
+  return <dialog ref={dialog} className={styles.dialog} aria-label={action.title} aria-describedby={action.description ? descriptionId : undefined}
+    onCancel={(event) => { event.preventDefault(); finish(false); }}>
     <h2>{action.title}</h2>
-    {action.description && <p>{action.description}</p>}
+    {action.description && <p id={descriptionId}>{action.description}</p>}
     <div className={styles.actions}>
-      <Button variant="secondary" onClick={() => dialog.current.close()}>{copy.cancel}</Button>
-      <Button variant="dark" onClick={() => { dialog.current.close(); void action.run(); }}>{copy.confirmAction}</Button>
+      <Button variant="secondary" onClick={() => finish(false)}>{copy.cancel}</Button>
+      <Button variant="dark" onClick={() => finish(true)}>{copy.confirmAction}</Button>
     </div>
   </dialog>;
 }

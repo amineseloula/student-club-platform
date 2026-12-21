@@ -1,24 +1,35 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
+import LanguageSwitcher from '../LanguageSwitcher/LanguageSwitcher';
 import styles from './Navbar.module.css';
 import clubLogo from '../../assets/logo.jpg';
 
 const NAV_LINKS = [
-  { id: 'accueil', label: 'Accueil', href: '#/', match: (p) => p === '' || p === '/' || p === '/accueil' },
-  { id: 'a-propos', label: 'À propos', href: '#/a-propos', match: (p) => p === '/a-propos' },
-  { id: 'evenements', label: 'Événements', href: '#/evenements', match: (p) => p.startsWith('/evenements') },
-  { id: 'actualites', label: 'Actualités', href: '#/actualites', match: (p) => p.startsWith('/actualites') },
-  { id: 'galerie', label: 'Galerie', href: '#/galerie', match: (p) => p === '/galerie' },
-  { id: 'contact', label: 'Contact', href: '#/contact', match: (p) => p === '/contact' },
+  { id: 'accueil', href: '#/', match: (p) => p === '' || p === '/' || p === '/accueil' },
+  { id: 'a-propos', href: '#/a-propos', match: (p) => p === '/a-propos' },
+  { id: 'evenements', href: '#/evenements', match: (p) => p.startsWith('/evenements') },
+  { id: 'actualites', href: '#/actualites', match: (p) => p.startsWith('/actualites') },
+  { id: 'galerie', href: '#/galerie', match: (p) => p === '/galerie' },
+  { id: 'contact', href: '#/contact', match: (p) => p === '/contact' },
 ];
+
+const navCopy = {
+  en: { accueil: 'Home', 'a-propos': 'About', evenements: 'Events', actualites: 'News', galerie: 'Gallery', contact: 'Contact',
+    board: 'Board space', join: 'Join the club', subtitle: 'Student Club · ESTIN', nav: 'Main navigation', mobile: 'Mobile navigation', open: 'Open menu', close: 'Close menu' },
+  fr: { accueil: 'Accueil', 'a-propos': 'À propos', evenements: 'Événements', actualites: 'Actualités', galerie: 'Galerie', contact: 'Contact',
+    board: 'Espace bureau', join: 'Rejoindre le club', subtitle: 'Club étudiant · ESTIN', nav: 'Navigation principale', mobile: 'Navigation mobile', open: 'Ouvrir le menu', close: 'Fermer le menu' },
+  ar: { accueil: 'الرئيسية', 'a-propos': 'عن النادي', evenements: 'الفعاليات', actualites: 'الأخبار', galerie: 'المعرض', contact: 'اتصل بنا',
+    board: 'مساحة مجلس النادي', join: 'انضم إلى النادي', subtitle: 'النادي الطلابي · ESTIN', nav: 'التنقل الرئيسي', mobile: 'التنقل على الهاتف', open: 'فتح القائمة', close: 'إغلاق القائمة' },
+};
 
 export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [logoutError, setLogoutError] = useState('');
-  const { user, isAuthenticated, isBoardMember, logout } = useAuth();
-  const { message } = useIdentityCopy();
+  const { isAuthenticated, isBoardMember, logout } = useAuth();
+  const { language, t, message } = useIdentityCopy();
+  const text = navCopy[language];
 
   useEffect(() => {
     const handleScroll = () => {
@@ -40,16 +51,16 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
         {/* Brand */}
         <a href="#/" className={styles.brand} onClick={closeMobile}>
           <span className={styles.logoFrame}>
-            <img src={clubLogo} alt="Logo LDC Club" className={styles.brandLogo} />
+            <img src={clubLogo} alt="" className={styles.brandLogo} />
           </span>
           <span className={styles.brandName}>
             <span className={styles.brandTitle}>LDC</span>
-            <span className={styles.brandSubtitle}>Club Étudiant · ESTIN</span>
+            <span className={styles.brandSubtitle}>{text.subtitle}</span>
           </span>
         </a>
 
         {/* Desktop Nav Items */}
-        <nav className={styles.navLinks} aria-label="Navigation principale">
+        <nav className={styles.navLinks} aria-label={text.nav}>
           {NAV_LINKS.map((item) => {
             const isActive = item.match(activePath);
             return (
@@ -60,7 +71,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                 aria-current={isActive ? 'page' : undefined}
                 className={`${styles.link} ${isActive ? styles.linkActive : ''}`}
               >
-                {item.label}
+                {text[item.id]}
               </a>
             );
           })}
@@ -68,16 +79,17 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
 
         {/* Right side actions */}
         <div className={styles.actions}>
+          <LanguageSwitcher />
           {isAuthenticated ? (
             <>
               {isBoardMember && (
                 <a href="#/bureau/messages" className={styles.boardBadgeLink}>
-                  Espace bureau
+                  {text.board}
                 </a>
               )}
-              <a href="#/membre/profil" className={styles.userPill}>Mon profil</a>
+              <a href="#/membre/profil" className={styles.userPill}>{t.profile}</a>
               <button type="button" className={styles.loginLinkBtn} onClick={signOut}>
-                Déconnexion
+                {t.logout}
               </button>
             </>
           ) : (
@@ -92,7 +104,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                   }
                 }}
               >
-                Se connecter
+                {t.login}
               </a>
 
               <a
@@ -105,7 +117,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                   }
                 }}
               >
-                Rejoindre le club
+                {text.join}
               </a>
             </>
           )}
@@ -115,7 +127,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
             type="button"
             className={styles.mobileToggle}
             onClick={() => setIsMobileOpen((prev) => !prev)}
-            aria-label={isMobileOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+            aria-label={isMobileOpen ? text.close : text.open}
             aria-expanded={isMobileOpen}
           >
             {isMobileOpen ? (
@@ -135,7 +147,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
       </div>
 
       {isMobileOpen && (
-        <nav className={styles.mobileMenu} aria-label="Navigation mobile">
+        <nav className={styles.mobileMenu} aria-label={text.mobile}>
           {NAV_LINKS.map((item) => {
             const isActive = item.match(activePath);
             return (
@@ -145,17 +157,17 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                 className={`${styles.mobileLink} ${isActive ? styles.mobileLinkActive : ''}`}
                 onClick={closeMobile}
               >
-                {item.label}
+                {text[item.id]}
               </a>
             );
           })}
           <div className={styles.mobileDivider} />
           {isAuthenticated ? (
             <>
-              <a href="#/membre/profil" className={styles.mobileLoginLink} onClick={closeMobile}>Mon profil</a>
+              <a href="#/membre/profil" className={styles.mobileLoginLink} onClick={closeMobile}>{t.profile}</a>
               {isBoardMember && (
                 <a href="#/bureau/messages" className={styles.mobileLoginLink} onClick={closeMobile}>
-                  Espace bureau ({user.name.split(' ')[0]})
+                  {text.board}
                 </a>
               )}
               <button
@@ -166,7 +178,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                   void signOut();
                 }}
               >
-                Déconnexion
+                {t.logout}
               </button>
             </>
           ) : (
@@ -182,7 +194,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                   }
                 }}
               >
-                Se connecter
+                {t.login}
               </a>
               <a
                 href="#rejoindre"
@@ -195,7 +207,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
                   }
                 }}
               >
-                Rejoindre le club
+                {text.join}
               </a>
             </>
           )}

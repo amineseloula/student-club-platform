@@ -1,5 +1,6 @@
 import logo from '../../assets/logo.jpg';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
+import LanguageSwitcher from '../../components/LanguageSwitcher/LanguageSwitcher';
 import { navigate } from '../../router/hashRouter';
 import AuthForm from './AuthForm';
 import styles from './AuthPage.module.css';
@@ -14,7 +15,7 @@ export default function AuthPage({ mode = 'login' }) {
       </a>
     </aside>
     <section className={styles.panel}>
-      <header><a href="#/">{t.home}</a></header>
+      <header><a href="#/">{t.home}</a><LanguageSwitcher /></header>
       <div className={styles.formWrap}>
         <h1>{t[mode]}</h1>
         <AuthForm key={mode} mode={mode} onSignedIn={() => navigate('/membre/profil')} />

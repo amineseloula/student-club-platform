@@ -238,13 +238,17 @@
   .sidebar {
     position: fixed;
     top: 0;
-    left: 0;
+    inset-inline-start: 0;
     bottom: 0;
+    visibility: hidden;
     transform: translateX(-100%);
     box-shadow: 4px 0 20px rgba(0, 0, 0, 0.3);
   }
 
+  :global([dir='rtl']) .sidebar:not(.sidebarOpen) { transform: translateX(100%); }
+
   .sidebarOpen {
+    visibility: visible;
     transform: translateX(0);
   }
 

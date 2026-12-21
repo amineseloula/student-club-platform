@@ -26,6 +26,8 @@ export function AuthProvider({ children, service = authService, api = identityAp
     }
     try {
       const subject = session.user.id;
+      setState((current) => current.subject && current.subject !== subject
+        ? { ...signedOut, phase: 'loading' } : current);
       const account = await (bind ? api.onboard(subject) : api.account(subject));
       // A confirmation delivered while the application was closed can leave a verified but unbound session.
       const current = account.availability === 'unbound' && !bind ? await api.onboard(subject) : account;

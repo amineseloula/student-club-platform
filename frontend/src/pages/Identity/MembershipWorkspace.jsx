@@ -3,20 +3,12 @@ import Button from '../../components/Button/Button';
 import { Checkbox, Field, Select, TextInput } from '../../components/Form/Form';
 import { Card, CommandFeedback, Confirmation, Content, ReasonInput, Results, Workspace } from './Workspace';
 import { dateLabel, hasScope, scopes, timestamp, useConfirmation, useMutation, usePages, useResource, useWorkspace } from './workspaceHooks';
+import { clubDateTime } from './clubCalendar';
 import styles from './Workspace.module.css';
 
 const yearCursor = (page) => page.next_before;
 const valueOf = (fields, name) => String(fields.get(name) || '').trim() || null;
 const yearOptions = (years, prompt) => [{ value: '', label: prompt }, ...years.map((year) => ({ value: year.id, label: year.designation }))];
-const localDateTime = (value) => {
-  if (!value) return '';
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 23);
-};
-const calendarTimestamp = (value, original) => {
-  const date = timestamp(value);
-  return date && original && Date.parse(date) === Date.parse(original) ? original : date;
-};
 
 function ApplicationForm({ standing, years, applications, refresh, selected, setSelected, mutation }) {
   const { auth, api, copy, language } = useWorkspace();
@@ -101,8 +93,9 @@ export function MembershipPage() {
         {yearNames.has(item.year_id) && <span>{yearNames.get(item.year_id)}</span>}
         <time dateTime={item.submitted_at}>{dateLabel(item.submitted_at, language)}</time>
         {item.decision_reason && <p>{item.decision_reason}</p>}
-        {item.status === 'pending' && <div><Button variant="danger" disabled={mutation.busy} onClick={() => confirmation.confirm(
+        {item.status === 'pending' && <div><Button variant="danger" disabled={mutation.busy} onClick={(event) => confirmation.confirm(
           copy.withdrawRequest, () => mutation.run(item.id, {}, (body) => api.withdrawApplication(item.id, body), refresh),
+          undefined, event.currentTarget,
         )}>{copy.withdrawRequest}</Button></div>}</>}
     </Results>
     <Confirmation confirmation={confirmation} />
@@ -125,7 +118,8 @@ export function MembershipReviewPage() {
     const action = outcome === 'recuse' ? api.recuseApplication : api.decideApplication;
     const body = outcome === 'recuse' ? { reason } : { reason, outcome };
     confirmation.confirm(copy[outcome === 'recuse' ? 'recuse' : outcome === 'approved' ? 'approve' : 'reject'],
-      () => mutation.run(`${selected}/${outcome}`, body, (values) => action(selected, values), () => { queue.refresh(); current.refresh(); }));
+      () => mutation.run(`${selected}/${outcome}`, body, (values) => action(selected, values), () => { queue.refresh(); current.refresh(); }),
+      undefined, event.nativeEvent.submitter);
   }
   return <Workspace board title={copy.applications} activePage="applications">
     <Results list={queue} title={copy.history}>{(item) => <div className={styles.actions}>
@@ -167,20 +161,21 @@ export function CalendarPage() {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const body = { year_designation: valueOf(data, 'name'), starts_on: data.get('starts_on'), ends_on: data.get('ends_on'),
-        applications_open: calendarTimestamp(data.get('applications_open'), year?.applications_open),
-        applications_close: calendarTimestamp(data.get('applications_close'), year?.applications_close),
-        late_opening: calendarTimestamp(data.get('late_opening'), year?.late_opening),
-        late_closing: calendarTimestamp(data.get('late_closing'), year?.late_closing),
+        applications_open: timestamp(data.get('applications_open'), year?.applications_open),
+        applications_close: timestamp(data.get('applications_close'), year?.applications_close),
+        late_opening: timestamp(data.get('late_opening'), year?.late_opening),
+        late_closing: timestamp(data.get('late_closing'), year?.late_closing),
         late_criteria: valueOf(data, 'criteria'), membership_policy_edition_id: data.get('policy') };
       confirmation.confirm(copy.save, () => mutation.run(year?.id || 'calendar.create', body,
-        (values) => api.saveYear(values, year?.id, year?.revision), (saved) => { selectYear(saved.id); years.refresh(); record.refresh(); }));
+        (values) => api.saveYear(values, year?.id, year?.revision), (saved) => { selectYear(saved.id); years.refresh(); record.refresh(); }),
+      undefined, event.nativeEvent.submitter);
     }}>
       <Field label={copy.designation} htmlFor="calendar-name" required><TextInput id="calendar-name" name="name" defaultValue={year?.designation} required maxLength={120} /></Field>
       <div className={styles.grid}>
         {[['starts_on', copy.from], ['ends_on', copy.until]].map(([key, label]) => <Field key={key} label={label} htmlFor={key} required>
           <TextInput id={key} name={key} type="date" defaultValue={year?.[key]} required /></Field>)}
         {[['applications_open', copy.opens], ['applications_close', copy.closes], ['late_opening', copy.lateOpens], ['late_closing', copy.lateCloses]].map(([key, label]) =>
-          <Field key={key} label={label} htmlFor={key}><TextInput id={key} name={key} type="datetime-local" step="0.001" defaultValue={localDateTime(year?.[key])} /></Field>)}
+          <Field key={key} label={label} htmlFor={key}><TextInput id={key} name={key} type="datetime-local" step="0.001" defaultValue={clubDateTime(year?.[key])} /></Field>)}
       </div>
       <p>{copy.localTime}</p>
       <Field label={copy.lateCriteria} htmlFor="late-criteria"><TextInput id="late-criteria" name="criteria" defaultValue={year?.late_criteria ?? ''} maxLength={2000} /></Field>

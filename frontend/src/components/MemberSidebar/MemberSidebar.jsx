@@ -138,7 +138,7 @@ export default function MemberSidebar({
                 >
                   {isActive && <span className={styles.activeIndicator} />}
                   <span className={styles.navIcon}>{item.icon}</span>
-                  <span className={styles.navLabel}>{item.label}</span>
+                  <span className={styles.navLabel}>{item.id === 'settings' ? t.settings : item.id === 'profile' ? t.profile : item.label}</span>
                   {item.badge && <span className={styles.badgeCircle}>{item.badge}</span>}
                 </a>
               </li>
