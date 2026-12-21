@@ -34,6 +34,12 @@ def statement_rows(statement: dict) -> list[list[Cell]]:
         ["LDC finance statement"],
         ["Statement", statement["id"]],
         ["Version", f"issued {statement['issued_at']}"],
+        # Round 2 (E-S02): every download repeats the figures frozen when the statement was issued.
+        *(
+            [["Frozen", f"{statement['snapshot_basis']} {statement['frozen_at']}"]]
+            if statement.get("frozen_at")
+            else []
+        ),
         ["Period", f"{statement['period_kind']} {statement['from_date']} to {statement['through_date']}"],
         [
             "Recognition",

@@ -630,6 +630,10 @@ class Statement(BaseModel):
     budget_use: list[BudgetUse]
     # Audit E-A12: how each operational figure is scoped; all are rebuilt from facts dated at or before as_of.
     measure_scope: dict[str, str] | None = None
+    # Round 2 (E-S02): when the figures were frozen. 'issued' = at issuance; 'upgrade' = a statement issued
+    # before migration 026, frozen once when that migration ran.
+    frozen_at: datetime | None = None
+    snapshot_basis: Literal["issued", "upgrade"] | None = None
 
 
 class StatementSummary(BaseModel):
