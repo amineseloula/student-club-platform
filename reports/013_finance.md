@@ -191,9 +191,72 @@ Verification: 151 passed (148 + 3) on a fresh database and when upgrading popula
 | **E-A13** (MEDIUM) export fidelity and outcome | `exports.py`: the budget-use section is exported; an amount above 15 significant digits is written as exact text in XLSX; PDF rows are wrapped (at cell borders, then spaces), never cut; text outside the built-in font's Windows-1252 letters is written as its Unicode code (`<U+0627>`) instead of being lost, and XLSX keeps the original. `request_export` now records `requested`; the download route records `available` only after a successful rendition, or `failed` (answered 503 without raising, so the record is kept). An available export never changes again. | `test_exports_keep_budget_use_rows`, `test_pdf_wraps_long_text_and_keeps_other_scripts`, `test_xlsx_never_rounds_large_amounts` (no database), the outcome lifecycle in the statement test, and the E4 export test now expects `requested` before download |
 | **E-A16** (MEDIUM) Budget page uses UTC and floats | New `frontend/src/pages/board/Budget/budgetMath.js`: the reporting year, month and current plan follow the Algiers civil date; money is kept as whole centimes (BigInt) and shown exactly; only the progress-bar percentage is approximate. `BudgetPage.jsx` uses it. | `budgetMath.test.js` (Node's built-in runner, `node --test src/pages/board/Budget/budgetMath.test.js`, no new package): 23:30 UTC on 31 January and 31 December, plan choice, exact sums |
 
-Still open for E-A13: real Arabic glyphs in the PDF need an embedded font file (a new asset); please decide whether the club wants one. E-S02 (a two-connection test that a concurrent commit with an earlier timestamp cannot change an issued statement) and E-S03 (timing and size limits) are not done: the figures are rebuilt from dated facts, but they are not stored at issue time, because the statement table has no column for them.
+Still open for E-A13: real Arabic glyphs in the PDF need an embedded font file (a new asset); please decide whether the club wants one. E-S02 was not done in step 4; it is closed in round 2 step B below. E-S03 (timing and size limits) is still open.
 
 Verification: 155 passed (151 + 4) on a fresh database and when upgrading populated 013 and 019 baselines; 53 non-database tests pass; frontend lint, build and the 3 Node tests pass. With migration 024 replaced by an empty file, the statement test and the updated E4 export test fail. `ldc_app_runtime` still executes only `command` and cannot update `report_export`.
+
+## Audit round 2 · Independent verification of PR 70
+
+Nounee verified PR 70 (head `ad70996`, proposed merge `17f8286`) on PostgreSQL 17.12 and answered **BLOCK**: all 202 tests passed, but independent checks reproduced four defects and two runner and rollout gaps. This round fixes them in two new migrations, **025** and **026**, inside the reserved range 021–029. Migrations 001–024 and 030–032 are byte-for-byte unchanged. Every correction has a regression test that reproduces the defect and fails without its migration.
+
+### The six blockers
+
+| # | Defect found by the verification | Correction | Regression test | Without the fix |
+| --- | --- | --- | --- | --- |
+| 1 | **E-A06** refund authorization and payout used current verification, not a recorded reconciliation | 025: new `refund_basis(allocation)`, the latest `allocated` reconciliation that names the allocation. It counts only while the allocation is verified, no verification of its receipt is newer, and every allocation it examined is still live. `decide_refund` needs a basis for every authorized portion, and the authorizer cannot be the reconciler (`forbidden`). `execute_refund` needs the basis to be the one in force when the decision was made (`reviewed_at <= decided_at`): new verification or reconciliation evidence after a decision needs a new decision. Both checks run under the receipt locks (1503 before 1505). The review view shows `reconciliation_id` per portion. | `test_audit_money_safety.py::test_refunds_need_reconciled_money`: verified but unreconciled money is refused; after reconciliation it is authorized; a later rejection, a re-verification, and a newer reconciliation each block the old decision's payout; a new decision on current evidence is paid | fails (verified-only money is authorized) |
+| 2 | **E-S02 / E-A12** an issued statement changed: a concurrent, earlier-dated verification moved verified collections from 75.00 to 175.00 | 026: new insert-only table `ldc_finance.statement_snapshot` (one row per statement: `figures`, `frozen_at`, `snapshot_basis`). `issue_statement` freezes every figure in the issuing transaction. `statement_view` reads the snapshot, and downloads render from it. Statements issued before 026 are frozen once by the migration, from facts dated at or before their cutoff, and marked `upgrade`. The PDF and XLSX show a `Frozen` row. | `test_audit_round2_statements.py::test_an_issued_statement_keeps_its_figures` (two connections: a verification is recorded but not committed, the statement is issued, then the verification commits) | fails: the same statement reads 125.00 instead of 75.00 |
+| 3 | **E-A05 / E-A08** a refund from one receipt consumed another receipt's verified coverage | 025: new `returned_from(allocation, at)` and `verified_net_to(obligation, at)`. Each verified live allocation counts minus what was paid back from that same allocation. Coverage uses it. Receipts show `returned` in total and per allocation. | `test_audit_round2_refunds_fees.py::test_a_return_reduces_only_its_own_allocation`: two 50.00 receipts on one dues debt; the first is paid back; rejecting the first receipt keeps 50.00 verified (the verification saw 0.00) | fails |
+| 4 | **E-A01** two closures of one fee edition both returned success and both were audited | 025: `close_fee_edition` reads the edition again after the year lock (1511) and writes the audit and the completed request only when its own update closed the edition; otherwise `conflict`. | `test_conflicting_fee_closures_cannot_both_succeed`: both requests are held behind the year lock, then released: one 200 and one 409, the loser's retry is still 409, the winner's retry replays | fails: `[200, 200]` |
+| 5 | Native runner `run_native_postgres.py` chose fixture boundaries by list position; `--upgrade-from 13` loaded the governance fixture before 030 | New `upgrade_plan()` picks the baseline by migration number (the 030–033 baselines also hold 001–020) and loads each fixture group once the migration it needs (018, 019, 030, 031, 032, 034) is applied. A baseline that already holds newer migrations applies the older pending 021–026 afterwards. Amine's `--upgrade-from 32/33` and acceptance fixture (from `main`) use the same plan. The suite timeout is 300 s (the review measured 121–138 s on Windows for 202 tests). | Every path below ran with this same function (the Linux harness imports it) | the stock 013 schedule aborted before pytest |
+| 6 | No proof of the migration-history rollout for a database that already has 032 | Tested with the real Supabase CLI on a disposable database (procedure below) | `supabase db push` default, `--include-all --dry-run`, real push, `migration list`, then the full suite on that database | — |
+
+### Partially fixed items reviewed again
+
+| Finding | Round 2 | Status after round 2 |
+| --- | --- | --- |
+| E-A10 budget edits from a stale view | `expected_revisions` is now **required**, in both the API schema (422) and SQL (`invalid_input`). Regression test: an edit without it is refused. | fixed for finance |
+| E-A11 rejected replacement occupied the slot for good | `submit_expense`: only a replacement whose posting was **rejected** frees the slot; a pending or posted one keeps it. The link moves once to the resubmission (a new UPDATE policy that only allows moving away from a rejected replacement), the rejected movement and its rejection stay, and the move is audited (`finance.correction.replacement_resubmitted`). Test: `test_a_rejected_replacement_can_be_resubmitted`. | fixed |
+| E-A02 null deadline, hold allocated after the instant | `assess` needs a hold with `payment_due` set and `allocated_at <= instant`. Test: `test_an_event_debt_needs_a_hold_with_a_deadline` (fixture seat 3224 has no deadline). | finance part fixed; B still owns the transitions |
+| E-A13 export acceptance | New test `test_a_failed_rendition_is_recorded_and_access_is_rechecked`: an injected render failure answers 503 and leaves the export `failed` (never `available`); a user without `finance.export` gets 403 for a known export id; the next successful download makes it `available`. Downloads now come from the frozen snapshot, so they no longer drift. | finance part fixed; Arabic glyphs still need a font decision; no XLSX reader round trip (no workbook package is installed, and adding one needs approval) |
+| E-A08 `source_version` has no as-of filter | Not changed. `refund_reviewed_portion` has no time column, so a dated count needs a schema change. Coverage amounts are dated correctly. | open, recorded |
+| E-A17 protected detail reads use the generic finance guard | Not changed: the approved read scope for receipts and obligations is a governance decision (A with E). | needs A |
+| E-A14, E-A15, E-S01, E-S03, E-A07 (D part), E-A09 (B contract) | No finance change possible without the other owners. | see "Needs other owners" |
+
+### Migration-history procedure for a database that already has 032
+
+Supabase's planner refuses local migrations older than the newest one recorded on the database. Migrations 021–026 are older than 030–032, so a normal push stops. The safe procedure, proven on a **disposable** database only (never the online Supabase):
+
+1. Back up and use a disposable copy first. Check the history: `supabase migration list --db-url <copy>`. Expected: remote has 001–020 and 030–034; 021–026 are local only.
+2. Dry run without the flag: `supabase db push --db-url <copy> --dry-run`. Observed: error `DbPushMissingRemoteError`, "Found local migration files to be inserted before the last migration on remote database", listing exactly 021–026.
+3. Dry run with the flag: `supabase db push --db-url <copy> --dry-run --include-all`. Observed: "Would push these migrations" with exactly the six files 021–026, no seeds and no roles.
+4. Apply: `supabase db push --db-url <copy> --include-all`. Observed: the six files applied in order, then `migration list` shows all 31 versions on both sides and a new dry run says "Remote database is up to date".
+5. Run the complete suite against that database. Observed: 217 passed.
+6. Only after Amine approves, repeat steps 1–4 on the real project, reading the dry-run list before answering the prompt. The history then records the SQL that actually ran.
+
+The disposable copy was built with the team runner's schedule for a baseline holding 001–020 and 030–034 (all synthetic fixtures loaded, 021–026 left pending), and its history was recorded with `supabase migration repair --status applied` for those 25 versions. The same check was first run with history through 032, before `main` gained 033 and 034, with the same result. CLI 2.122.1 was installed in a scratch folder only; the project gained no package.
+
+### Round 2 results
+
+The branch was rebased onto `main` at `4be5507` (Package A PRs 71–73, migrations 033 and 034, which do not touch finance objects). Results on the rebased branch:
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–026, 030–034 | 217 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 (team schedule by migration number) | 217 passed each |
+| Supabase CLI history path (history through 034, then `--include-all` 021–026) | 217 passed |
+| Without 025: the four new round 2 tests and the refund test | 5 fail |
+| Without 026: the statement test | fails, 75.00 becomes 125.00 |
+| Statement issued before 026, then 026 applied | frozen at its figure, marked `upgrade` |
+| Privileges | `ldc_app_runtime` still executes only `command`; nobody can update or delete `statement_snapshot`; `ldc_finance_owner` can only select and insert |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+| Package A live browser tests (disposable FastAPI and PostgreSQL, clean database) | 11 passed |
+| Frontend: eslint on the Budget page, `node --test` budget math, `vite build` | clean, 3 passed, built |
+
+Database version: these runs used **PostgreSQL 16.15**, the version available in this workspace (the browser spec's title says 17.12, but the server here was 16.15). The 17.12 run is for the next independent verification.
+
+Test changes, so the reviewer can check them: `test_refunds_need_reconciled_money` now also refuses verified-but-unreconciled money and payouts after newer evidence; `test_refund_review_decision_and_partial_payouts` records the reconciliation before the decision (one added step, no assertion removed); the budget tests send `expected_revisions`. The finance fixture adds a far-future synthetic academic year 906 (fee race only) and student 157's seat 3224 with no deadline. No test was removed or skipped, and Package A tests are unchanged.
+
+Shared files touched in round 2 (please confirm, Amine): `backend/tests/run_native_postgres.py` (schedule by migration number, timeout; your 032/033 options and acceptance fixture kept) and `backend/tests/run_isolated_postgres.py` (inventory lists 025 and 026 beside your 033 and 034).
 
 ### Needs other owners (not changed by finance)
 
@@ -202,6 +265,10 @@ Verification: 155 passed (151 + 4) on a fresh database and when upgrading popula
 - **E-A02 / E-A08** (B): the actual hold-confirm and expiry transitions and B's expiry call into finance.
 - **E-A07** (D): attachment and retrieval permissions for finance proofs.
 - **E-S01** (governance, Amine): may the president both authorize a refund and approve its posting? Until confirmed, this overlap is not treated as verified.
+- **E-A17 detail reads** (A with E): the approved scope for reading receipts, obligations and person debts. Until then they keep the generic finance guard.
+- **E-S03** (E with Shared operations): representative report size, timing and workbook-reader limits.
+- **Arabic PDF text** (team decision): embedding a font file is a new asset; until then non-Latin text in the PDF is written as `<U+XXXX>` codes and kept exactly in XLSX.
+- **Release** (Amine): use the `--include-all` procedure above, after a dry run on a disposable copy.
 
 ## Decisions to confirm with the lead
 
