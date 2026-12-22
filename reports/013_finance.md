@@ -197,7 +197,7 @@ Verification: 155 passed (151 + 4) on a fresh database and when upgrading popula
 
 ## Audit round 2 · Independent verification of PR 70
 
-Nounee verified PR 70 (head `ad70996`, proposed merge `17f8286`) on PostgreSQL 17.12 and answered **BLOCK**: all 202 tests passed, but independent checks reproduced four defects and two runner and rollout gaps. This round fixes them in two new migrations, **025** and **026**, inside the reserved range 021–029. Migrations 001–024 and 030–032 are byte-for-byte unchanged. Every correction has a regression test that reproduces the defect and fails without its migration.
+Amine verified PR 70 (head `ad70996`, proposed merge `17f8286`) on PostgreSQL 17.12 and answered **BLOCK**: all 202 tests passed, but independent checks reproduced four defects and two runner and rollout gaps. This round fixes them in two new migrations, **025** and **026**, inside the reserved range 021–029. Migrations 001–024 and 030–032 are byte-for-byte unchanged. Every correction has a regression test that reproduces the defect and fails without its migration.
 
 ### The six blockers
 
@@ -268,12 +268,12 @@ Shared files touched in round 2 (please confirm, Amine): `backend/tests/run_nati
 - **E-A17 detail reads** (A with E): the approved scope for reading receipts, obligations and person debts. Until then they keep the generic finance guard.
 - **E-S03** (E with Shared operations): representative report size, timing and workbook-reader limits.
 - **Arabic PDF text** (team decision): embedding a font file is a new asset; until then non-Latin text in the PDF is written as `<U+XXXX>` codes and kept exactly in XLSX.
-- **Release** (Amine): use the `--include-all` procedure in round 3 (seven files, 021–027) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Nounee's check.
+- **Release** (Amine): use the `--include-all` procedure in round 3 (seven files, 021–027) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Amine's check.
 - **E-A08 `source_version` as-of** (E, schema change): the evidence version still counts evidence after the evaluation instant. A dated count needs a time column on refund portions, so it waits for a schema decision.
 
 ## Audit round 3 · Second independent verification of PR 70
 
-Nounee verified PR 70 again (head `a0dd297`, proposed merge `0743776`) on **PostgreSQL 17.12** and answered **BLOCK**. All 217 tests passed and the six round 2 blockers passed their original checks, including the migration-history rehearsal with Supabase CLI 2.122.1. Two refund defects found outside the suite still block the merge. This round fixes both in one new migration, **027** (`20261220002700_finance_audit_round3_refund_authority_balances.sql`), inside the reserved range 021–029. Migrations 001–026 and 030–034 are byte-for-byte unchanged. 027 adds no table, policy, grant or lock: it replaces five finance functions and adds three read-only helpers.
+Amine verified PR 70 again (head `a0dd297`, proposed merge `0743776`) on **PostgreSQL 17.12** and answered **BLOCK**. All 217 tests passed and the six round 2 blockers passed their original checks, including the migration-history rehearsal with Supabase CLI 2.122.1. Two refund defects found outside the suite still block the merge. This round fixes both in one new migration, **027** (`20261220002700_finance_audit_round3_refund_authority_balances.sql`), inside the reserved range 021–029. Migrations 001–026 and 030–034 are byte-for-byte unchanged. 027 adds no table, policy, grant or lock: it replaces five finance functions and adds three read-only helpers.
 
 ### The two blockers
 
@@ -293,7 +293,7 @@ A decision recorded before 025 has no treasury reconciliation basis, so it canno
 
 The procedure from round 2 is unchanged, now with **seven** pending files, 021–027. It was rehearsed again on a disposable database with history 001–020 and 030–034 (25 versions, all synthetic fixtures loaded):
 
-1. `supabase --version` must print **2.122.1**. Nounee found that CLI **3.6.0** listed the missing files but its dry runs said "up to date" and selected none, even with `--include-all`. So the rollout uses 2.122.1, or a newer CLI only after the same rehearsal has passed with it.
+1. `supabase --version` must print **2.122.1**. Amine found that CLI **3.6.0** listed the missing files but its dry runs said "up to date" and selected none, even with `--include-all`. So the rollout uses 2.122.1, or a newer CLI only after the same rehearsal has passed with it.
 2. `supabase migration list --db-url <copy>`: 021–027 are local only.
 3. `supabase db push --db-url <copy> --dry-run` refuses with `DbPushMissingRemoteError` and lists exactly 021–027.
 4. `supabase db push --db-url <copy> --dry-run --include-all` prints "Would push these migrations" with exactly the seven files 021–027 in order, no seeds and no roles. **Check all seven names before going on.**
@@ -301,14 +301,14 @@ The procedure from round 2 is unchanged, now with **seven** pending files, 021�
 6. Run the complete suite on that copy: 220 passed.
 7. Only after Amine approves: repeat on the real project with the same pinned CLI, reading the dry-run list before answering the prompt.
 
-### Round 3 results (PostgreSQL 16.15 in this workspace; Nounee's runs use 17.12)
+### Round 3 results (PostgreSQL 16.15 in this workspace; Amine's runs use 17.12)
 
 | Check | Result |
 | --- | --- |
 | Complete backend, fresh replay 001–027, 030–034 | 220 passed |
 | Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 220 passed each |
 | Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–027) | 7 files applied, 32 versions, empty final plan, 220 passed |
-| Without 027: the three new tests | 3 fail. Nounee's exact codes reproduce: `refund_exceeded`, outstanding `0.00`, `obligation_exceeded`, `relief_exceeded` |
+| Without 027: the three new tests | 3 fail. Amine's exact codes reproduce: `refund_exceeded`, outstanding `0.00`, `obligation_exceeded`, `relief_exceeded` |
 | Legacy decisions from before 025, then 025–027 | unpaid part released, paid amounts kept, fresh decision limited to the released amount (above) |
 | Privileges | `ldc_app_runtime` still executes only `command`; the three new helpers belong to `ldc_finance_owner` and are not executable by the runtime |
 | Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
