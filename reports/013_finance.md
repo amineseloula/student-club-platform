@@ -268,7 +268,54 @@ Shared files touched in round 2 (please confirm, Amine): `backend/tests/run_nati
 - **E-A17 detail reads** (A with E): the approved scope for reading receipts, obligations and person debts. Until then they keep the generic finance guard.
 - **E-S03** (E with Shared operations): representative report size, timing and workbook-reader limits.
 - **Arabic PDF text** (team decision): embedding a font file is a new asset; until then non-Latin text in the PDF is written as `<U+XXXX>` codes and kept exactly in XLSX.
-- **Release** (Amine): use the `--include-all` procedure above, after a dry run on a disposable copy.
+- **Release** (Amine): use the `--include-all` procedure in round 3 (seven files, 021–027) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Nounee's check.
+- **E-A08 `source_version` as-of** (E, schema change): the evidence version still counts evidence after the evaluation instant. A dated count needs a time column on refund portions, so it waits for a schema decision.
+
+## Audit round 3 · Second independent verification of PR 70
+
+Nounee verified PR 70 again (head `a0dd297`, proposed merge `0743776`) on **PostgreSQL 17.12** and answered **BLOCK**. All 217 tests passed and the six round 2 blockers passed their original checks, including the migration-history rehearsal with Supabase CLI 2.122.1. Two refund defects found outside the suite still block the merge. This round fixes both in one new migration, **027** (`20261220002700_finance_audit_round3_refund_authority_balances.sql`), inside the reserved range 021–029. Migrations 001–026 and 030–034 are byte-for-byte unchanged. 027 adds no table, policy, grant or lock: it replaces five finance functions and adds three read-only helpers.
+
+### The two blockers
+
+| # | Defect found by the verification | Correction (027) | Regression test | Without 027 |
+| --- | --- | --- | --- | --- |
+| 1 | **E-A06 / D039** a stale authorization stranded the whole refund amount. After newer verification and reconciliation, the old decision correctly could not pay (`unreconciled_funds`), but a fresh decision for the same 800.00 got `refund_exceeded`, because the cap subtracted every past authorization (`authorized_on`, 017) | New `decision_current(decision, portion)`: an authorization stays usable only while the reconciliation the portion stands on is the one in force when it was decided (same rule as payout in 025). New `committed_on(portion)`: money already paid back, plus the unpaid part of decisions that are still usable. The unpaid part of an unusable decision is **released**. New `released_by(decision)` shows how much. `decide_refund` now caps on `committed_on`, and before the new decision it writes one audit event `finance.refund.authority_released` for each earlier decision whose unpaid authority it releases. Old decisions, their amounts and executions are never changed. Evidence times are server clock times and the basis only moves forward, so a released decision can never become usable again: it cannot pay, and its amount cannot be counted twice. The review view adds `committed` and `available` per portion, `current` and `released` per decision, and the status `reauthorization_needed`. | `test_audit_round3_refund_authority_balances.py::test_stale_full_authority_can_be_authorized_again` (full 100.00 stranded, two fresh decisions race and exactly one wins, release audited once, fresh decision paid, old one still blocked, nothing more authorizable) and `::test_stale_partial_authority_releases_only_the_unpaid_part` (40.00 paid, 60.00 released, 61.00 refused, 60.00 authorized and paid) | fresh decision: `409 refund_exceeded` |
+| 2 | **E-A05 / BR-FIN-001/004/007** returned money still counted against the balance. After one of two 50.00 receipts was paid back and its verification rejected, coverage and the Package A bridge correctly said 50.00 was still due, but the obligation showed 0.00 outstanding, a new 50.00 payment got `obligation_exceeded`, and a 50.00 waiver got `relief_exceeded`, because those used gross allocations (015/016, 017, 023) | `allocated_to(obligation)` now counts each live allocation minus what was paid back from that same allocation (the same netting as coverage in 025). It is the single amount behind the obligation balance, the payment allocation limit, the allocation-correction limit and both waiver limits, so they all agree with coverage. A receipt's own limit (`allocated_from`) stays gross, so returned money can never be allocated again. The obligation view keeps `allocated` as the gross history and adds `returned`; `outstanding` is net. The student's own view shows `returned` too. | `::test_returned_dues_can_be_paid_or_waived_again`, through **Package A's real approval and 020 bridge**: student 166 applies, the board approves (real assessment), two 50.00 receipts make dues satisfied, one is reconciled, refunded and its verification rejected; membership stays active with dues unsatisfied; staff and student views show 50.00 returned and 50.00 outstanding; reusing the returned receipt gives `receipt_exceeded` and 60.00 gives `obligation_exceeded`; a 50.00 waiver proposal is accepted (then rejected); a new 50.00 payment is accepted and verified, and Package A reports dues satisfied again; after that, 1.00 more relief or payment is refused | outstanding `0.00`, payment `409 obligation_exceeded`, waiver `409 relief_exceeded` |
+
+### Decisions made before 025 (legacy authorizations)
+
+A decision recorded before 025 has no treasury reconciliation basis, so it cannot pay after 025, and until 027 its unpaid part was stranded too. With 027 it follows the same rule: what it already paid stays counted, and its unpaid part is released. Rehearsal on a disposable database built at the step 4 commit (`8c8d771`, migrations through 024 with 030–034), using that commit's own refund tests to create three old decisions (600.00 paid, 500.00 paid, and 200.00 with only 150.00 paid), then 025, 026 and 027 applied:
+
+- The two fully paid decisions keep their amounts and release nothing. The partly paid one releases exactly 50.00. The portion's committed authority goes from 800.00 to 750.00, so 50.00 becomes available.
+- Through the API: the old decision's payout is refused (`unreconciled_funds`). After a new reconciliation, a fresh decision for 51.00 is refused (`refund_exceeded`), and one for 50.00 is authorized and paid. The portion ends at 800.00 returned of 800.00, and the old decision is unchanged.
+
+### Migration-history procedure (Supabase CLI **2.122.1**, pinned)
+
+The procedure from round 2 is unchanged, now with **seven** pending files, 021–027. It was rehearsed again on a disposable database with history 001–020 and 030–034 (25 versions, all synthetic fixtures loaded):
+
+1. `supabase --version` must print **2.122.1**. Nounee found that CLI **3.6.0** listed the missing files but its dry runs said "up to date" and selected none, even with `--include-all`. So the rollout uses 2.122.1, or a newer CLI only after the same rehearsal has passed with it.
+2. `supabase migration list --db-url <copy>`: 021–027 are local only.
+3. `supabase db push --db-url <copy> --dry-run` refuses with `DbPushMissingRemoteError` and lists exactly 021–027.
+4. `supabase db push --db-url <copy> --dry-run --include-all` prints "Would push these migrations" with exactly the seven files 021–027 in order, no seeds and no roles. **Check all seven names before going on.**
+5. `supabase db push --db-url <copy> --include-all` applies them in order. History then has 32 versions on both sides, and a new dry run says "Remote database is up to date".
+6. Run the complete suite on that copy: 220 passed.
+7. Only after Amine approves: repeat on the real project with the same pinned CLI, reading the dry-run list before answering the prompt.
+
+### Round 3 results (PostgreSQL 16.15 in this workspace; Nounee's runs use 17.12)
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–027, 030–034 | 220 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 220 passed each |
+| Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–027) | 7 files applied, 32 versions, empty final plan, 220 passed |
+| Without 027: the three new tests | 3 fail. Nounee's exact codes reproduce: `refund_exceeded`, outstanding `0.00`, `obligation_exceeded`, `relief_exceeded` |
+| Legacy decisions from before 025, then 025–027 | unpaid part released, paid amounts kept, fresh decision limited to the released amount (above) |
+| Privileges | `ldc_app_runtime` still executes only `command`; the three new helpers belong to `ldc_finance_owner` and are not executable by the runtime |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+
+Every round 1 and round 2 correction is kept: the earlier tests all still pass unchanged. Test changes in round 3: one new test file with the three tests above. The finance fixture adds finance-only students 161–163 (approved terms 1361–1363) and student 166 (verified, not a member, used for the real Package A approval). No test was removed or skipped, and no Package A test was changed.
+
+Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 027 after 026. One line.
 
 ## Decisions to confirm with the lead
 
