@@ -324,3 +324,31 @@ VALUES (pg_temp.fixture_id(767),'verified',now()-interval '28 days','synthetic',
         pg_temp.fixture_id(408));
 INSERT INTO ldc_identity.verification_assignment(verification_request_id,academic_identifier_assignment_id)
 VALUES (pg_temp.fixture_id(667),pg_temp.fixture_id(567));
+
+-- Audit round 5 (E-A06/E-A08): students 168-169 (subjects 68-69), verified but not yet members, for the refund
+-- lifecycle matrix through Package A's real approval.
+INSERT INTO ldc_identity.person(person_id) SELECT pg_temp.fixture_id(n) FROM generate_series(168,169) n;
+INSERT INTO ldc_identity.account_identity(account_identity_id,institutional_email,mailbox_confirmed_at,
+    access_standing,person_id,provider_namespace,external_subject)
+SELECT pg_temp.fixture_id(n+100),'fixture'||(n-100)||'@estin.dz',now()-interval '30 days','active',
+       pg_temp.fixture_id(n),'https://auth.fixture.invalid/auth/v1',pg_temp.fixture_id(n-100)::text
+FROM generate_series(168,169) n;
+INSERT INTO ldc_identity.student_identity(student_identity_id,person_id)
+SELECT pg_temp.fixture_id(n+200),pg_temp.fixture_id(n) FROM generate_series(168,169) n;
+INSERT INTO ldc_identity.academic_identifier_assignment(academic_identifier_assignment_id,academic_number,valid_from,
+    verification_evidence,authorized_at,comparison_value,identifier_rule_edition_id,student_identity_id,authorized_actor_id)
+SELECT pg_temp.fixture_id(n+400),'fixture-'||(n-100),now()-interval '30 days','synthetic',now()-interval '30 days',
+       'fixture-'||(n-100),pg_temp.fixture_id(901),pg_temp.fixture_id(n+200),pg_temp.fixture_id(408)
+FROM generate_series(168,169) n;
+INSERT INTO ldc_identity.verification_request(verification_request_id,submitted_at,evidence_description,review_progress,
+    verification_purpose,submitted_identifier,review_policy_edition_id,student_identity_id)
+SELECT pg_temp.fixture_id(n+500),now()-interval '29 days','synthetic','closed','identity','fixture-'||(n-100),
+       pg_temp.fixture_id(900),pg_temp.fixture_id(n+200)
+FROM generate_series(168,169) n;
+INSERT INTO ldc_identity.verification_decision(verification_decision_id,finding,decided_at,finding_basis,
+    verification_request_id,reviewer_actor_id)
+SELECT pg_temp.fixture_id(n+600),'verified',now()-interval '28 days','synthetic',pg_temp.fixture_id(n+500),
+       pg_temp.fixture_id(408)
+FROM generate_series(168,169) n;
+INSERT INTO ldc_identity.verification_assignment(verification_request_id,academic_identifier_assignment_id)
+SELECT pg_temp.fixture_id(n+500),pg_temp.fixture_id(n+400) FROM generate_series(168,169) n;
