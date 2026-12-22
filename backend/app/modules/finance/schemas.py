@@ -163,6 +163,8 @@ class Obligation(BaseModel):
     assessed: str
     assessed_at: datetime
     allocated: str
+    # Audit round 3 (E-A05): money paid back from these allocations; outstanding is net of it.
+    returned: str = "0.00"
     verified: str | None
     approved_relief: str
     outstanding: str
@@ -178,6 +180,7 @@ class OwnObligation(BaseModel):
     assessed: str
     assessed_at: datetime
     allocated: str
+    returned: str = "0.00"
     verified: str | None
     approved_relief: str
     outstanding: str
@@ -288,6 +291,9 @@ class RefundPortion(BaseModel):
     # Audit E-A06 (round 2): the current treasury reconciliation this money stands on; none means it cannot
     # be authorized or paid back yet.
     reconciliation_id: UUID | None = None
+    # Audit round 3 (E-A06): authority still held (paid back plus usable unpaid) and what may be authorized.
+    committed: str = "0.00"
+    available: str = "0.00"
 
 
 class RefundExecution(BaseModel):
@@ -305,6 +311,9 @@ class RefundDecision(BaseModel):
     reason: str
     decided_at: datetime
     executions: list[RefundExecution]
+    # Audit round 3 (E-A06): newer treasury evidence makes an authorization unusable; its unpaid part is released.
+    current: bool = False
+    released: str = "0.00"
 
 
 class RefundReview(BaseModel):
@@ -317,7 +326,9 @@ class RefundReview(BaseModel):
     amount_under_review: str
     authorized: str
     returned: str
-    status: Literal["under_review", "declined", "authorized", "partially_paid", "paid"]
+    status: Literal[
+        "under_review", "declined", "authorized", "partially_paid", "paid", "reauthorization_needed"
+    ]
     # Audit E-A08: later money joins the same undecided case; each addition is a new evidence version.
     evidence_version: int = 1
     open: bool = True

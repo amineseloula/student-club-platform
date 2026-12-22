@@ -249,3 +249,54 @@ VALUES (pg_temp.fixture_id(3123),now()-interval '1 day','held','eligible',NULL,p
         pg_temp.fixture_id(3007),pg_temp.fixture_id(3006),pg_temp.fixture_id(357));
 INSERT INTO ldc_event.seat_reservation(seat_reservation_id,allocated_at,quoted_amount,payment_due,event_registration_id)
 VALUES (pg_temp.fixture_id(3224),now()-interval '1 day',1500,NULL,pg_temp.fixture_id(3123));
+
+-- Audit round 3 (E-A06): finance-only students 161-163 (token subjects 61-63) with approved terms 1361-1363,
+-- fresh dues for the refund authority tests.
+INSERT INTO ldc_identity.person(person_id) SELECT pg_temp.fixture_id(150+n) FROM generate_series(11,13) n;
+INSERT INTO ldc_identity.account_identity(account_identity_id,institutional_email,mailbox_confirmed_at,
+    access_standing,person_id,provider_namespace,external_subject)
+SELECT pg_temp.fixture_id(250+n),'fixture'||(50+n)||'@estin.dz',now()-interval '30 days','active',
+       pg_temp.fixture_id(150+n),'https://auth.fixture.invalid/auth/v1',pg_temp.fixture_id(50+n)::text
+FROM generate_series(11,13) n;
+INSERT INTO ldc_identity.student_identity(student_identity_id,person_id)
+SELECT pg_temp.fixture_id(350+n),pg_temp.fixture_id(150+n) FROM generate_series(11,13) n;
+INSERT INTO ldc_identity.membership_identity(membership_identity_id,permanent_ldc_number,first_admitted_at,student_identity_id)
+SELECT pg_temp.fixture_id(1050+n),'FIN-'||n,now()-interval '10 days',pg_temp.fixture_id(350+n) FROM generate_series(11,13) n;
+INSERT INTO ldc_identity.membership_request(membership_request_id,request_kind,submitted_at,review_stage,
+    review_policy_edition_id,student_identity_id,academic_year_id,program_edition_id,study_level_edition_id)
+SELECT pg_temp.fixture_id(1150+n),'initial',now()-interval '12 days','closed',pg_temp.fixture_id(900),
+       pg_temp.fixture_id(350+n),pg_temp.fixture_id(904),pg_temp.fixture_id(902),pg_temp.fixture_id(903)
+FROM generate_series(11,13) n;
+INSERT INTO ldc_identity.membership_decision(membership_decision_id,outcome,decision_time,review_reason,
+    membership_request_id,reviewer_actor_id)
+SELECT pg_temp.fixture_id(1250+n),'approved',now()-interval '10 days','synthetic',pg_temp.fixture_id(1150+n),
+       pg_temp.fixture_id(404)
+FROM generate_series(11,13) n;
+INSERT INTO ldc_identity.annual_membership(annual_membership_id,effective_from,effective_until,
+    membership_decision_id,membership_identity_id)
+SELECT pg_temp.fixture_id(1350+n),current_date-10,current_date+30,pg_temp.fixture_id(1250+n),pg_temp.fixture_id(1050+n)
+FROM generate_series(11,13) n;
+
+-- Audit round 3 (E-A05): student 166 (subject 66) is verified but not yet a member. The test applies through
+-- Package A and the board approves, so the dues come from the real approval and its Finance assessment.
+INSERT INTO ldc_identity.person(person_id) VALUES (pg_temp.fixture_id(166));
+INSERT INTO ldc_identity.account_identity(account_identity_id,institutional_email,mailbox_confirmed_at,
+    access_standing,person_id,provider_namespace,external_subject)
+VALUES (pg_temp.fixture_id(266),'fixture66@estin.dz',now()-interval '30 days','active',pg_temp.fixture_id(166),
+        'https://auth.fixture.invalid/auth/v1',pg_temp.fixture_id(66)::text);
+INSERT INTO ldc_identity.student_identity(student_identity_id,person_id)
+VALUES (pg_temp.fixture_id(366),pg_temp.fixture_id(166));
+INSERT INTO ldc_identity.academic_identifier_assignment(academic_identifier_assignment_id,academic_number,valid_from,
+    verification_evidence,authorized_at,comparison_value,identifier_rule_edition_id,student_identity_id,authorized_actor_id)
+VALUES (pg_temp.fixture_id(566),'fixture-66',now()-interval '30 days','synthetic',now()-interval '30 days',
+        'fixture-66',pg_temp.fixture_id(901),pg_temp.fixture_id(366),pg_temp.fixture_id(408));
+INSERT INTO ldc_identity.verification_request(verification_request_id,submitted_at,evidence_description,review_progress,
+    verification_purpose,submitted_identifier,review_policy_edition_id,student_identity_id)
+VALUES (pg_temp.fixture_id(666),now()-interval '29 days','synthetic','closed','identity','fixture-66',
+        pg_temp.fixture_id(900),pg_temp.fixture_id(366));
+INSERT INTO ldc_identity.verification_decision(verification_decision_id,finding,decided_at,finding_basis,
+    verification_request_id,reviewer_actor_id)
+VALUES (pg_temp.fixture_id(766),'verified',now()-interval '28 days','synthetic',pg_temp.fixture_id(666),
+        pg_temp.fixture_id(408));
+INSERT INTO ldc_identity.verification_assignment(verification_request_id,academic_identifier_assignment_id)
+VALUES (pg_temp.fixture_id(666),pg_temp.fixture_id(566));
