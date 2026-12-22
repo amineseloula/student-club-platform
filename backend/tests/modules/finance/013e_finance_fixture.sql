@@ -300,3 +300,27 @@ VALUES (pg_temp.fixture_id(766),'verified',now()-interval '28 days','synthetic',
         pg_temp.fixture_id(408));
 INSERT INTO ldc_identity.verification_assignment(verification_request_id,academic_identifier_assignment_id)
 VALUES (pg_temp.fixture_id(666),pg_temp.fixture_id(566));
+
+-- Audit round 4 (E-A06/E-A08): student 167 (subject 67), verified but not yet a member, for the refund case
+-- closure test through Package A's real approval.
+INSERT INTO ldc_identity.person(person_id) VALUES (pg_temp.fixture_id(167));
+INSERT INTO ldc_identity.account_identity(account_identity_id,institutional_email,mailbox_confirmed_at,
+    access_standing,person_id,provider_namespace,external_subject)
+VALUES (pg_temp.fixture_id(267),'fixture67@estin.dz',now()-interval '30 days','active',pg_temp.fixture_id(167),
+        'https://auth.fixture.invalid/auth/v1',pg_temp.fixture_id(67)::text);
+INSERT INTO ldc_identity.student_identity(student_identity_id,person_id)
+VALUES (pg_temp.fixture_id(367),pg_temp.fixture_id(167));
+INSERT INTO ldc_identity.academic_identifier_assignment(academic_identifier_assignment_id,academic_number,valid_from,
+    verification_evidence,authorized_at,comparison_value,identifier_rule_edition_id,student_identity_id,authorized_actor_id)
+VALUES (pg_temp.fixture_id(567),'fixture-67',now()-interval '30 days','synthetic',now()-interval '30 days',
+        'fixture-67',pg_temp.fixture_id(901),pg_temp.fixture_id(367),pg_temp.fixture_id(408));
+INSERT INTO ldc_identity.verification_request(verification_request_id,submitted_at,evidence_description,review_progress,
+    verification_purpose,submitted_identifier,review_policy_edition_id,student_identity_id)
+VALUES (pg_temp.fixture_id(667),now()-interval '29 days','synthetic','closed','identity','fixture-67',
+        pg_temp.fixture_id(900),pg_temp.fixture_id(367));
+INSERT INTO ldc_identity.verification_decision(verification_decision_id,finding,decided_at,finding_basis,
+    verification_request_id,reviewer_actor_id)
+VALUES (pg_temp.fixture_id(767),'verified',now()-interval '28 days','synthetic',pg_temp.fixture_id(667),
+        pg_temp.fixture_id(408));
+INSERT INTO ldc_identity.verification_assignment(verification_request_id,academic_identifier_assignment_id)
+VALUES (pg_temp.fixture_id(667),pg_temp.fixture_id(567));
