@@ -268,7 +268,7 @@ Shared files touched in round 2 (please confirm, Amine): `backend/tests/run_nati
 - **E-A17 detail reads** (A with E): the approved scope for reading receipts, obligations and person debts. Until then they keep the generic finance guard.
 - **E-S03** (E with Shared operations): representative report size, timing and workbook-reader limits.
 - **Arabic PDF text** (team decision): embedding a font file is a new asset; until then non-Latin text in the PDF is written as `<U+XXXX>` codes and kept exactly in XLSX.
-- **Release** (Amine): use the `--include-all` procedure in round 3 (seven files, 021–027) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Amine's check.
+- **Release** (Amine): use the `--include-all` procedure in rounds 3 and 4 (eight files, 021–028) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Amine's check.
 - **E-A08 `source_version` as-of** (E, schema change): the evidence version still counts evidence after the evaluation instant. A dated count needs a time column on refund portions, so it waits for a schema decision.
 
 ## Audit round 3 · Second independent verification of PR 70
@@ -316,6 +316,43 @@ The procedure from round 2 is unchanged, now with **seven** pending files, 021�
 Every round 1 and round 2 correction is kept: the earlier tests all still pass unchanged. Test changes in round 3: one new test file with the three tests above. The finance fixture adds finance-only students 161–163 (approved terms 1361–1363) and student 166 (verified, not a member, used for the real Package A approval). No test was removed or skipped, and no Package A test was changed.
 
 Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 027 after 026. One line.
+
+## Audit round 4 · Third independent verification of PR 70
+
+Amine verified PR 70 a third time (head `597054c`, proposed merge `b64ff5a`) on **PostgreSQL 17.12** and answered **BLOCK** with one new finding. Both round 3 blockers were resolved, and all 220 tests passed on 17.12. Migration 027 made a replacement refund possible but left the completed case open, so coverage stayed on hold. This round fixes that in one new migration, **028** (`20261220002800_finance_audit_round4_refund_case_closure.sql`), inside the reserved range 021–029. Migrations 001–027 and 030–034 are byte-for-byte unchanged. 028 adds no table, policy, grant or lock: it replaces `review_open_at` and the review view, and adds one read-only helper.
+
+### The blocker
+
+| Defect found by the verification | Correction (028) | Regression test | Without 028 |
+| --- | --- | --- | --- |
+| **E-A06 / E-A08** a refund paid in full through a replacement authorization stayed `open = true`. In the reviewer's case, 20.00 of a 50.00 decision was paid, newer evidence released 30.00, and a fresh decision paid it. `review_open_at` (023) compared every share **ever** authorized (80.00) with the amount paid (50.00), so the case never closed. Coverage (025) holds while a case is open, so it stayed `unavailable` even after a fresh payment settled the dues, and Package A reported `dues_satisfied = null` | New `unusable_since(decision, portion)`: the instant an authorization stopped being usable. That is the first newer verification of the receipt or newer `allocated` reconciliation naming the allocation, or the decision's own time for a decision made before 025, which never had a basis. It is NULL while the decision is usable (same rule as 027's `decision_current`). `review_open_at(review, at)` now says a case is open while it is undecided, or while some authorization has an unpaid share that **no newer decision has replaced**. An unusable share is replaced by any decision on the case made after it became unusable: a fresh authorization or a decline. So a case **waiting for reauthorization stays open**, and a fully paid replacement **closes** it. Only decisions, payouts and evidence dated at or before the instant count, so answers for past instants do not change. The review status agrees: a case closed by a decline after stale authority reads `declined` (or `paid` if something was already paid back). | `test_audit_round4_refund_case_closure.py::test_a_replaced_refund_closes_its_case_and_settlement_restores_coverage`, through **Package A's real approval and 020 bridge** (student 167): two 50.00 receipts make dues satisfied; 20.00 of a 50.00 refund is paid; newer evidence leaves the case `reauthorization_needed` and **open**, coverage `unavailable`, Package A `dues_satisfied = null`; the replacement pays 30.00 and the case is `paid` and **closed**, with both decisions and payouts kept; coverage reports 50.00 returned and 50.00 outstanding (`unsatisfied`), and Package A says `false`; a fresh verified 50.00 payment gives `satisfied` and Package A says **`true`**. Also `::test_a_decline_after_stale_authority_closes_the_case` (student 163): a decline after stale authority closes the case unpaid, and coverage is satisfied again. | `paid` with `open = true`; the decline case stays open |
+
+### Decisions made before 025 and past instants
+
+Rehearsed on a disposable database built at the step 4 commit (`8c8d771`, migrations through 024 with 030–034). That commit's own finance suite (31 tests) created the old refund cases, including a 200.00 decision with only 150.00 paid. Then 025, 026, 027 and 028 were applied:
+
+- **History is unchanged.** `review_open_at` was evaluated for every case at 23 instants (before opening, at opening, at and just after every decision, at every payout, and with no limit) before the upgrade and again after 028. All 23 answers were identical.
+- **The legacy case through the API:** after the upgrade it reads `reauthorization_needed` and open, and the old decision's payout is refused (`unreconciled_funds`). After a new reconciliation it is still open. A fresh decision for the released 50.00 is authorized and paid, and the case is `paid` and closed, with `available` 0.00 and the old 200.00 decision kept. Evaluated just before the replacement decision, the case is still open; evaluated afterwards it is closed. All earlier instants keep their old answers.
+
+### Migration-history procedure (Supabase CLI **2.122.1**, pinned)
+
+Unchanged from round 3, now with **eight** pending files, 021–028. On a disposable database with history 001–020 and 030–034 (25 versions), the default dry run refuses with `DbPushMissingRemoteError` and lists 021–028. `--include-all --dry-run` lists exactly those eight files in order, with no seeds and no roles: **check all eight names**. The push applies them, history then has **33** versions on both sides, the final dry run is empty, and the complete suite passes on that database (results below). The real project still waits for Amine's approval and uses the same pinned CLI.
+
+### Round 4 results (PostgreSQL 16.15 in this workspace; Amine's runs use 17.12)
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–028, 030–034 | 222 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 222 passed each. In one of five runs of the `--upgrade-from 20` path, two shared worker tests failed (`test_shared_services.py::test_concurrent_idempotency_and_claiming` and `test_cross_package_integration.py::test_cross_package_shared_delivery_suppresses_unusable_institutional_recipient`): one job was claimed twice, and a delivery was sent instead of suppressed. Both are job-timing checks in shared code that finance does not touch. The other four runs of that path, and every other run, passed all 222. Reported for Amine; not changed. |
+| Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–028) | 8 files applied, 33 versions, empty final plan, 222 passed |
+| Without 028: the two new tests | 2 fail (`paid` with `open = true`; the declined case stays open) |
+| Legacy decisions from before 025, then 025–028 | past answers identical at 23 instants; the legacy case closes after its replacement is paid |
+| Privileges | `ldc_app_runtime` still executes only `command`; `unusable_since` belongs to `ldc_finance_owner` and is not executable by the runtime |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+
+Every earlier correction is kept, and all earlier tests pass unchanged. Test changes in round 4: one new test file with the two tests above, and fixture student 167 (verified, not a member, used for the real Package A approval). No test was removed or skipped, and no Package A test was changed.
+
+Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 028 after 027. One line.
 
 ## Decisions to confirm with the lead
 
