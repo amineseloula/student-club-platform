@@ -268,7 +268,8 @@ Shared files touched in round 2 (please confirm, Amine): `backend/tests/run_nati
 - **E-A17 detail reads** (A with E): the approved scope for reading receipts, obligations and person debts. Until then they keep the generic finance guard.
 - **E-S03** (E with Shared operations): representative report size, timing and workbook-reader limits.
 - **Arabic PDF text** (team decision): embedding a font file is a new asset; until then non-Latin text in the PDF is written as `<U+XXXX>` codes and kept exactly in XLSX.
-- **Release** (Amine): use the `--include-all` procedure in rounds 3 and 4 (eight files, 021–028) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Amine's check.
+- **Release** (Amine): use the `--include-all` procedure in rounds 3 to 5 (nine files, 021–029) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Amine's check.
+- **Migration numbers** (team): 029 was the last number reserved for finance. Any further finance migration needs a number agreed with the team first.
 - **E-A08 `source_version` as-of** (E, schema change): the evidence version still counts evidence after the evaluation instant. A dated count needs a time column on refund portions, so it waits for a schema decision.
 
 ## Audit round 3 · Second independent verification of PR 70
@@ -353,6 +354,75 @@ Unchanged from round 3, now with **eight** pending files, 021–028. On a dispos
 Every earlier correction is kept, and all earlier tests pass unchanged. Test changes in round 4: one new test file with the two tests above, and fixture student 167 (verified, not a member, used for the real Package A approval). No test was removed or skipped, and no Package A test was changed.
 
 Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 028 after 027. One line.
+
+## Audit round 5 · Fourth independent verification of PR 70 (consolidated refund lifecycle)
+
+Amine verified PR 70 a fourth time (head `a5f9e85`, proposed merge `c228eb5`) on **PostgreSQL 17.12**: the round 4 scenario passed end to end, and all 222 tests passed. Two adjacent cases still failed, and he asked for one consolidated refund lifecycle instead of more case-by-case fixes. Migration **029** (`20261220002900_finance_audit_round5_refund_lifecycle.sql`) is the **last number in the reserved range 021–029**. Any further migration needs a number agreed with the team first. Migrations 001–028 and 030–034 are byte-for-byte unchanged. 029 adds no table, policy, grant or lock, and changes no decision, share, execution or audit row.
+
+### What was wrong
+
+| Defect found by the verification | Why it happened |
+| --- | --- |
+| A review with two portions read `paid` with `open = true` while the older portion still needed a new decision | 027/028 computed the status from the **latest** authorization only, but the open flag from **all** shares. The two rules disagreed when a newer decision on a different portion was paid before the older one went stale. |
+| A declined pre-025 case reopened after a later verification, and the same query at the decline's own timestamp changed from closed to open | 028's `unusable_since` used the decision time only while no later evidence existed. A later verification moved that instant past the decline, so the decline no longer counted, even for earlier cutoffs. |
+
+### One lifecycle (029)
+
+Every refund answer now comes from the same per-share state at one instant:
+
+1. **Did the authorization ever have a basis?** `refund_basis_at(allocation, at)` is the 025 refund basis evaluated only on facts dated at or before `at`. A decision with no basis at its own decision time (any pre-025 authorization without a recorded reconciliation) is unusable **from its decision time**, whatever evidence comes later. Later evidence can no longer move that point.
+2. **When did a usable authorization stop being usable?** `unusable_since(decision, portion)` is the first later verification of the receipt, the first later `allocated` reconciliation naming the allocation, or the first reversal of an allocation its basis examined. It is NULL while the decision is usable. Facts are insert-only and dated by the server clock, so once this instant is reached it never changes.
+3. **The state of each authorized share at an instant** (`share_state_at`):
+   - **paid:** fully paid back by that instant;
+   - **usable:** unpaid and still payable;
+   - **resolved:** unusable, and addressed by a later decline or by a later authorization **of the same portion**;
+   - **awaiting:** unusable and not yet addressed.
+4. **The review at an instant** (`review_state_at`): `under_review` until its first decision; `reauthorization_needed` if any share is awaiting; `authorized` or `partially_paid` if any share is still payable; otherwise `declined` (nothing paid back) or `paid`. **Open** means one of the first four, and **status and open are computed from the same state at the same instant**, so they always agree.
+5. **Everyone reads the same rule:** coverage (and so the Package A 020 bridge), the review view's `status` and `open`, the refund cap and released amounts (027's `decision_current`), and payout. `execute_refund` now checks `decision_current` instead of its own copy of the basis test; the 025 decision checks are unchanged.
+
+A decline addresses only shares that were already unusable when it was made. A share that is still payable stays payable, so a decline never silently cancels authority that the payout step would still honor.
+
+### Regression matrix
+
+| Dimension | Where it is tested |
+| --- | --- |
+| Single portion | round 3 (`test_stale_full_authority…`, `test_stale_partial_authority…`), round 4 (both tests), round 5 `test_evidence_before_authorization…` |
+| Multiple portions | round 5 `test_an_older_portion_waiting_for_reauthorization_keeps_the_case_open` (the reviewer's first case); round 2 `test_a_return_reduces_only_its_own_allocation`; round 3 `test_returned_dues…` |
+| Full and partial payout | full: round 3 full, round 5 multi-portion; partial: round 3 partial (40/60), round 4 (20/30), round 5 single (30 paid, rest declined) |
+| Stale and replacement authorizations, concurrent decisions | round 3 (race: one wins, release audited once), round 4, round 5 multi-portion |
+| Evidence after the authorization / before it | after: every stale case; before: round 5 single portion (reconciled, re-verified, authorization refused, reconciled again, then authorized) |
+| Current and legacy authorizations | current: all tests; legacy: rehearsal below (no repository test can create a pre-025 decision) |
+| Declined cases | round 4 (decline after stale, nothing paid → `declined`), round 5 (decline after 30.00 paid → `paid`, 30.00 owed again), legacy rehearsal |
+| Verification after closure | round 5, both tests: the closed case stays closed and the old decision still cannot pay |
+| History at earlier instants | round 5, both tests: Package A's 020 bridge is asked about every earlier instant again after each later event (late verification, settlement): the answers never change (`True, None, None, False` then `False, True`) |
+| Final settlement and Package A coverage | round 3, round 4 and round 5: Package A's participant contract goes from `null` (case open) to `false` (dues reopened) to **`true`** after a fresh verified payment |
+
+### Legacy rehearsal
+
+On a disposable database built at the step 4 commit (`8c8d771`, migrations through 024 with 030–034), that commit's own finance suite (31 tests) created the old refund cases, including a decision without any reconciliation, paid in part. Then 025–029 were applied:
+
+- **History is unchanged.** `review_open_at` was evaluated for every case at 23 instants before the upgrade and again after 029, and all 23 answers were identical.
+- **The reviewer's second case:** the legacy case read `reauthorization_needed` and open. An independent decline closed it (`paid`, because part had been paid back, and `open = false`). A later verification of the receipt then **kept it closed**, and the old decision's payout was still refused (`unreconciled_funds`). The state and open flag at each of the case's six earlier instants were identical before and after that later verification.
+
+### Migration-history procedure (Supabase CLI **2.122.1**, pinned)
+
+Unchanged, now with **nine** pending files, 021–029. On a disposable database with history 001–020 and 030–034 (25 versions), the default dry run refuses with `DbPushMissingRemoteError` and lists 021–029. `--include-all --dry-run` lists exactly those nine in order, with no seeds and no roles: **check all nine names**. The push applies them, history has **34** versions on both sides, the final dry run is empty, and the complete suite passes (results below).
+
+### Round 5 results (PostgreSQL 16.15 in this workspace; Amine's runs use 17.12)
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–029, 030–034 | 224 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 224 passed each, first run on every path |
+| Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–029) | 9 files applied, 34 versions, empty final plan, 224 passed |
+| Without 029 | the multi-portion test fails exactly as reported (`paid` with `open = true`). The single-portion test also passes on 028; it guards the evidence-first and decline-after-partial-payout path against future changes |
+| Legacy decisions from before 025, then 025–029 | open flags identical at 23 instants; the declined legacy case stays closed after a later verification, with identical earlier answers |
+| Privileges | `ldc_app_runtime` still executes only `command`; the new helpers belong to `ldc_finance_owner` and are not executable by the runtime |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+
+Every earlier correction is kept, and all earlier tests pass unchanged. Test changes in round 5: one new test file with the two tests above, and fixture students 168–169 (verified, not members, used for the real Package A approval). The shared worker timing issue reported in round 4 was reproduced by Amine on unchanged `main` and is tracked separately.
+
+Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 029 after 028. One line.
 
 ## Decisions to confirm with the lead
 
