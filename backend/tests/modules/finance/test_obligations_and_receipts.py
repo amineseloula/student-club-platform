@@ -87,7 +87,8 @@ def receipt(payer, amount, **extra):
         "amount": amount,
         "received_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
         "method": "cash",
-        "reference": "synthetic-receipt",
+        # Distinct payments carry distinct references (audit E-A03 rejects economic duplicates).
+        "reference": f"synthetic-receipt-{uuid4().hex[:12]}",
     } | extra
 
 

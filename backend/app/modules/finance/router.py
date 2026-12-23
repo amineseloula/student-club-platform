@@ -3,10 +3,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.core.errors import forbidden, unavailable
+from app.core.errors import error_response, forbidden, unavailable
 from app.dependencies.auth import AuthenticatedIdentity, CurrentActor, IdentityConnection
 from app.modules.finance.exports import render_pdf, render_xlsx
 from app.modules.finance.schemas import (
+    AllocationCorrection,
     AllocationCreate,
     AllocationRequest,
     Budget,
@@ -19,6 +20,11 @@ from app.modules.finance.schemas import (
     ExpenseCreate,
     Export,
     ExportCreate,
+    FeeEdition,
+    FeeEditionClose,
+    FeeEditionCreate,
+    FeeEditionQuery,
+    HoldRelease,
     LedgerQuery,
     LedgerTotals,
     Movement,
@@ -29,6 +35,9 @@ from app.modules.finance.schemas import (
     PostingDecisionCreate,
     Receipt,
     ReceiptCreate,
+    Reconciliation,
+    ReconciliationCreate,
+    RedistributionAuthorization,
     RefundDecisionCreate,
     RefundExecutionCreate,
     RefundReview,
@@ -47,6 +56,7 @@ from app.modules.finance.service import (
     ALLOCATE_PERMISSION,
     BUDGET_PERMISSION,
     EXPORT_PERMISSION,
+    FEES_PERMISSION,
     READ_PERMISSION,
     RECORD_PERMISSION,
     REFUND_EXECUTE_PERMISSION,
@@ -80,6 +90,19 @@ def requires(permission: tuple[str, str, str]):
     return check
 
 
+def requires_any(*permissions: tuple[str, str, str]):
+    """A dependency that needs MFA and at least one of these finance permissions (checked again in SQL)."""
+
+    def check(current: CurrentActor) -> Actor:
+        current.require_mfa()
+        held = {(grant.permission, grant.operation, grant.scope) for grant in current.facts.grants}
+        if not current.facts.student_verified or not held & set(permissions):
+            raise forbidden()
+        return current
+
+    return check
+
+
 def finance_staff(current: CurrentActor) -> Actor:
     """Any finance permission may read finance records. The SQL interface checks it again."""
     current.require_mfa()
@@ -102,6 +125,13 @@ Planner = Annotated[Actor, Depends(requires(BUDGET_PERMISSION))]
 Reader = Annotated[Actor, Depends(requires(READ_PERMISSION))]
 Exporter = Annotated[Actor, Depends(requires(EXPORT_PERMISSION))]
 Staff = Annotated[Actor, Depends(finance_staff)]
+# Audit E-A17: club-wide plans need finance.read or finance.budget; official totals need finance.read.
+PlanReader = Annotated[Actor, Depends(requires_any(READ_PERMISSION, BUDGET_PERMISSION))]
+FeeManager = Annotated[Actor, Depends(requires(FEES_PERMISSION))]
+FeeReader = Annotated[Actor, Depends(requires_any(FEES_PERMISSION, READ_PERMISSION))]
+ReconciliationReader = Annotated[
+    Actor, Depends(requires_any(VERIFY_PERMISSION, ALLOCATE_PERMISSION, VALIDATE_PERMISSION, READ_PERMISSION))
+]
 
 
 def page_result(items: list, window: PageWindow, key: str = "assessed_at") -> dict:
@@ -116,7 +146,7 @@ def page_result(items: list, window: PageWindow, key: str = "assessed_at") -> di
 
 @router.post("/finance/receipts", response_model=Receipt)
 async def record_receipt(body: ReceiptCreate, service: Service, _actor: Recorder):
-    return await service.command("record_receipt", body.model_dump(mode="json"))
+    return await service.command("record_receipt", body.model_dump(mode="json", exclude_none=True))
 
 
 @router.get("/finance/receipts/{receipt_id}", response_model=Receipt)
@@ -243,7 +273,7 @@ async def correction(correction_id: UUID, service: Service, _actor: Staff):
 
 
 @router.get("/finance/ledger/totals", response_model=LedgerTotals)
-async def ledger_totals(query: Annotated[LedgerQuery, Query()], service: Service, _actor: Staff):
+async def ledger_totals(query: Annotated[LedgerQuery, Query()], service: Service, _actor: Reader):
     period = query.model_dump(mode="json", exclude_none=True)
     body = {"from": period.get("from_date"), "to": period.get("to_date")}
     return await service.command("ledger_totals", {key: value for key, value in body.items() if value})
@@ -263,7 +293,7 @@ async def create_category(body: CategoryCreate, service: Service, _actor: Planne
 
 
 @router.get("/finance/budgets", response_model=list[Budget])
-async def budgets(service: Service, _actor: Staff):
+async def budgets(service: Service, _actor: PlanReader):
     return await service.command("budgets")
 
 
@@ -273,7 +303,7 @@ async def create_budget(body: BudgetCreate, service: Service, _actor: Planner):
 
 
 @router.get("/finance/budgets/{budget_id}", response_model=Budget)
-async def budget(budget_id: UUID, service: Service, _actor: Staff):
+async def budget(budget_id: UUID, service: Service, _actor: PlanReader):
     return await service.command("budget", {"budget_id": str(budget_id)})
 
 
@@ -286,7 +316,9 @@ async def allocate_budget(parent_id: UUID, body: AllocationCreate, service: Serv
 
 @router.post("/finance/budget-levels/{level_id}/revisions", response_model=Budget)
 async def revise_budget(level_id: UUID, body: RevisionCreate, service: Service, _actor: Planner):
-    return await service.command("revise_budget", body.model_dump(mode="json") | {"level_id": str(level_id)})
+    return await service.command(
+        "revise_budget", body.model_dump(mode="json", exclude_none=True) | {"level_id": str(level_id)}
+    )
 
 
 # --- E4: expenses and overruns -------------------------------------------------------------------------
@@ -341,14 +373,21 @@ EXPORT_TYPES = {
 
 
 @router.get("/finance/exports/{export_id}/file", response_class=Response)
-async def export_file(export_id: UUID, service: Service, _actor: Exporter):
-    """Access is checked again at every download; a user who lost finance.export gets nothing."""
-    result = await service.command("export_file", {"export_id": str(export_id)})
+async def export_file(export_id: UUID, request: Request, service: Service, _actor: Exporter):
+    """Access is checked again at every download; a user who lost finance.export gets nothing.
+
+    Audit E-A13: the export becomes 'available' only after a rendition succeeds. A failed rendition is
+    recorded as 'failed' and answered with 503 without raising, so the request transaction keeps that record.
+    """
+    target = {"export_id": str(export_id)}
+    result = await service.command("export_file", target)
     media_type, render = EXPORT_TYPES[result["export"]["format"]]
     try:
         content = render(result["statement"])
-    except (KeyError, ValueError, ArithmeticError) as error:
-        raise unavailable() from error
+    except (KeyError, ValueError, ArithmeticError, UnicodeError):
+        await service.command("complete_export", target | {"outcome": "failed"})
+        return error_response(request, unavailable())
+    await service.command("complete_export", target | {"outcome": "available"})
     name = f"ldc-statement-{result['statement']['from_date']}.{result['export']['format']}"
     return Response(
         content,
@@ -358,4 +397,66 @@ async def export_file(export_id: UUID, service: Service, _actor: Exporter):
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+# --- Audit E-A01: annual fee editions --------------------------------------------------------------
+
+
+@router.get("/finance/fee-editions", response_model=list[FeeEdition])
+async def fee_editions(query: Annotated[FeeEditionQuery, Query()], service: Service, _actor: FeeReader):
+    return await service.command("fee_editions", query.model_dump(mode="json", exclude_none=True))
+
+
+@router.post("/finance/fee-editions", response_model=FeeEdition)
+async def create_fee_edition(body: FeeEditionCreate, service: Service, _actor: FeeManager):
+    return await service.command("create_fee_edition", body.model_dump(mode="json", exclude_none=True))
+
+
+@router.post("/finance/fee-editions/{edition_id}/closures", response_model=FeeEdition)
+async def close_fee_edition(edition_id: UUID, body: FeeEditionClose, service: Service, _actor: FeeManager):
+    return await service.command(
+        "close_fee_edition", body.model_dump(mode="json") | {"fee_edition_id": str(edition_id)}
+    )
+
+
+# --- Audit E-A05: treasury reconciliation, held funds and allocation corrections -----------------------
+
+
+@router.post("/finance/receipts/{receipt_id}/reconciliations", response_model=Reconciliation)
+async def reconcile_receipt(receipt_id: UUID, body: ReconciliationCreate, service: Service, _actor: Verifier):
+    return await service.command(
+        "reconcile_receipt", body.model_dump(mode="json", exclude_none=True) | {"receipt_id": str(receipt_id)}
+    )
+
+
+@router.get("/finance/reconciliations/{reconciliation_id}", response_model=Reconciliation)
+async def reconciliation(reconciliation_id: UUID, service: Service, _actor: ReconciliationReader):
+    return await service.command("reconciliation", {"reconciliation_id": str(reconciliation_id)})
+
+
+@router.post("/finance/reconciliations/{reconciliation_id}/authorizations", response_model=Reconciliation)
+async def authorize_redistribution(
+    reconciliation_id: UUID, body: RedistributionAuthorization, service: Service, _actor: Validator
+):
+    return await service.command(
+        "authorize_redistribution",
+        body.model_dump(mode="json") | {"reconciliation_id": str(reconciliation_id)},
+    )
+
+
+@router.post("/finance/fund-holds/{hold_id}/releases", response_model=Reconciliation)
+async def release_fund_hold(hold_id: UUID, body: HoldRelease, service: Service, _actor: Verifier):
+    return await service.command(
+        "release_fund_hold", body.model_dump(mode="json") | {"hold_id": str(hold_id)}
+    )
+
+
+@router.post("/finance/allocations/{allocation_id}/corrections", response_model=Receipt)
+async def correct_allocation(
+    allocation_id: UUID, body: AllocationCorrection, service: Service, _actor: Allocator
+):
+    return await service.command(
+        "correct_allocation",
+        body.model_dump(mode="json", exclude_none=True) | {"allocation_id": str(allocation_id)},
     )

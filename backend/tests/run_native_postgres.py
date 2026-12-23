@@ -32,6 +32,56 @@ ROLES = {
 }
 
 
+def migration_number(migration):
+    """The team sequence number of a migration file: 20261220002500_x.sql -> 25."""
+    return int(migration.name[8:14]) // 100
+
+
+def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
+    """Choose the baseline and the populated upgrade steps by migration number, never by list position.
+
+    Returns (baseline, steps). Each step is ("migrate", files) or ("fixtures", files). A fixture group is
+    loaded as soon as the migrations it needs are applied: right after the baseline when the baseline already
+    has them, otherwise after applying the pending migrations up to the one it needs, in filename order.
+    Migrations a baseline lacks but that are older than its newest one (for example 021-026 on a database
+    that already has 030-032) are applied after the fixtures that the baseline already supports.
+    """
+    if upgrade:
+        applied = {n for n in map(migration_number, migrations) if n <= 18}
+    elif upgrade_from and upgrade_from >= 30:
+        applied = {n for n in map(migration_number, migrations) if n <= 20 or 30 <= n <= upgrade_from}
+    elif upgrade_from:
+        applied = {n for n in map(migration_number, migrations) if n <= upgrade_from}
+    else:
+        applied = set(map(migration_number, migrations))
+    baseline = [m for m in migrations if migration_number(m) in applied]
+    pending = [m for m in migrations if migration_number(m) not in applied]
+    groups = [(13, list(FOUNDATION_FIXTURES)), (18, list(MODULE_FIXTURES))]
+    if stubs:
+        groups.append((18, [MEMBERSHIP_CONTRACT_STUBS]))
+    groups.append((19, [MEMBERSHIP_FIXTURE]))
+    if not stubs:
+        groups += [
+            (30, [GOVERNANCE_FIXTURE]),
+            (31, [LIFECYCLE_FIXTURE]),
+            (32, [CROSS_PACKAGE_FIXTURE]),
+            (34, [ACCEPTANCE_FIXTURE]),
+        ]
+    steps = []
+    for needed, fixtures in groups:
+        if needed not in applied:
+            batch = [m for m in pending if migration_number(m) <= needed]
+            pending = [m for m in pending if m not in batch]
+            applied |= set(map(migration_number, batch))
+            if batch:
+                steps.append(("migrate", batch))
+        assert needed in applied, f"Fixtures need migration {needed:03d}"
+        steps.append(("fixtures", fixtures))
+    if pending:
+        steps.append(("migrate", pending))
+    return baseline, steps
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True, help="Native PostgreSQL bin directory")
@@ -51,7 +101,7 @@ def main():
         "--upgrade-from",
         type=int,
         choices=(13, 19, 20, 30, 31, 32, 33),
-        help="Populate migration 013, 019, 020, 030, 031, 032, or 033 before upgrading",
+        help="Populate 013, 019, 020, 030, 031, 032 or 033 (030-033 also hold 001-020) before upgrading",
     )
     parser.add_argument(
         "--membership-contract-stubs",
@@ -68,11 +118,12 @@ def main():
     if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31, 32, 33}:
         parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
-        migrations = migrations[:19]
-    baseline = (
-        18
-        if args.upgrade
-        else {30: 21, 31: 22, 32: 23, 33: 24}.get(args.upgrade_from, args.upgrade_from) or len(migrations)
+        migrations = [m for m in migrations if migration_number(m) <= 19]
+    baseline, steps = upgrade_plan(
+        migrations,
+        upgrade=args.upgrade,
+        upgrade_from=args.upgrade_from,
+        stubs=args.membership_contract_stubs,
     )
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
@@ -206,7 +257,7 @@ def main():
                         psql(migration.read_bytes())
                         print(message, migration.name, flush=True)
 
-                migrate(migrations[:baseline], "Executed")
+                migrate(baseline, "Executed")
                 test_env = dict(os.environ, LDC_TEST_CONTEXT_KEY=proof_key, LDC_TEST_CLUSTER=cluster)
                 for variable, (role, group) in ROLES.items():
                     password = secrets.token_hex(24)
@@ -220,25 +271,13 @@ def main():
                     "INSERT INTO ldc_access.identity_trust (issuer,proof_key) VALUES "
                     f"('https://auth.fixture.invalid/auth/v1',decode('{proof_key}','hex'));"
                 )
-                for fixture in FOUNDATION_FIXTURES:
-                    psql(fixture.read_bytes())
-                if baseline == 13:
-                    migrate(migrations[13:18], "Upgraded populated disposable baseline with")
-                for fixture in MODULE_FIXTURES:
-                    psql(fixture.read_bytes())
-                if args.membership_contract_stubs:
-                    psql(MEMBERSHIP_CONTRACT_STUBS.read_bytes())
-                if baseline <= 18:
-                    migrate(migrations[18:19], "Upgraded populated disposable baseline with")
-                psql(MEMBERSHIP_FIXTURE.read_bytes())
-                if not args.membership_contract_stubs:
-                    migrate(migrations[max(19, baseline) : 21], "Upgraded populated disposable baseline with")
-                    psql(GOVERNANCE_FIXTURE.read_bytes())
-                    migrate(migrations[max(21, baseline) : 22], "Upgraded populated disposable baseline with")
-                    psql(LIFECYCLE_FIXTURE.read_bytes())
-                    migrate(migrations[max(22, baseline) :], "Upgraded populated disposable baseline with")
-                    psql(CROSS_PACKAGE_FIXTURE.read_bytes())
-                    psql(ACCEPTANCE_FIXTURE.read_bytes())
+                # Fixtures load at migration-number boundaries (see upgrade_plan), never at list positions.
+                for kind, files in steps:
+                    if kind == "migrate":
+                        migrate(files, "Upgraded populated disposable baseline with")
+                    else:
+                        for fixture in files:
+                            psql(fixture.read_bytes())
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")
@@ -261,7 +300,8 @@ def main():
                     ],
                     cwd=ROOT / "backend",
                     env=test_env,
-                    timeout=240 if args.identity_browser else 150,
+                    # The complete suite took 121-138 s on Windows in the independent review; keep headroom.
+                    timeout=240 if args.identity_browser else 300,
                     check=True,
                 )
             finally:

@@ -107,7 +107,7 @@ async def paid_and_verified(api, person, amount, parts):
             "amount": amount,
             "received_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
             "method": "cash",
-            "reference": "synthetic-cash",
+            "reference": f"synthetic-cash-{uuid4().hex[:12]}",
         },
     )
     receipt_id = receipt.json()["id"]
@@ -254,7 +254,9 @@ async def test_refund_review_decision_and_partial_payouts(api, finance, catalog)
         Assessment(source_kind="event", source_id=fixture_id(3104), person_id=person, quoted_amount="2000"),
     )
     # A mixed receipt: 100 for dues and 800 towards the 2000 hold.
-    _, allocations = await paid_and_verified(api, person, "900", [(dues.id, "100"), (event.id, "800")])
+    receipt_id, allocations = await paid_and_verified(
+        api, person, "900", [(dues.id, "100"), (event.id, "800")]
+    )
     before = await totals(api)
 
     # AT-FIN-018: expiry of the part-paid hold opens one 800 review, whatever the number of retries.
@@ -296,6 +298,21 @@ async def test_refund_review_decision_and_partial_payouts(api, finance, catalog)
 
     def shares(amount):
         return [{"portion_id": portion, "amount": amount}]
+
+    # Audit round 2 (E-A06): the treasury records which allocated money this is before any refund decision.
+    reconciled = await api(
+        "POST",
+        f"finance/receipts/{receipt_id}/reconciliations",
+        TREASURER,
+        json=key()
+        | {
+            "fund_status": "allocated",
+            "amount": "900",
+            "allocation_ids": list(allocations.values()),
+            "instructions": "Synthetic: dues and event share as recorded",
+        },
+    )
+    assert reconciled.status_code == 200, reconciled.text
 
     # The reviewer cannot authorize, and nobody authorizes more than the reviewed portion.
     body = {"decision": "authorized", "reason": "Synthetic terms allow a return"}

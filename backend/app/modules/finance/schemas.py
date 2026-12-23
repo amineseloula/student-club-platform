@@ -49,6 +49,8 @@ class ReceiptCreate(Command):
     received_at: AwareDatetime
     method: Literal["cash", "bank_transfer", "other_manual"]
     reference: Reference
+    # Audit E-A03: a second cash or manual payment that looks identical needs a stated reason.
+    distinct_payment_reason: Note | None = None
 
 
 class AllocationPart(Command):
@@ -113,6 +115,8 @@ class Coverage(BaseModel):
     verified: Decimal | None = None
     approved_relief: Decimal | None = None
     remaining: Decimal | None = None
+    # Audit E-A05/E-A08: money paid back by a refund no longer counts towards the debt.
+    returned: Decimal | None = None
 
 
 class Allocation(BaseModel):
@@ -121,6 +125,14 @@ class Allocation(BaseModel):
     amount: str
     assigned_at: datetime
     standing: str
+    # Audit E-A05: originals are never edited. A correction adds a 'reversal' row that cancels the original
+    # and, optionally, a 'replacement' row. Only 'live' rows count.
+    kind: Literal["original", "reversal", "replacement"] = "original"
+    adjusts: UUID | None = None
+    correction_reason: str | None = None
+    live: bool = True
+    # Round 2: money paid back by refunds from this allocation (exact DZD).
+    returned: str = "0.00"
 
 
 class Receipt(BaseModel):
@@ -135,6 +147,12 @@ class Receipt(BaseModel):
     unallocated: str
     verification: str | None
     allocations: list[Allocation]
+    # Audit E-A05: held, allocated and available money never overlap.
+    held: str = "0.00"
+    available: str | None = None
+    # Round 2: money paid back from this receipt, kept apart from what is allocated.
+    returned: str = "0.00"
+    reconciliations: list["Reconciliation"] = []
 
 
 class Obligation(BaseModel):
@@ -145,6 +163,8 @@ class Obligation(BaseModel):
     assessed: str
     assessed_at: datetime
     allocated: str
+    # Audit round 3 (E-A05): money paid back from these allocations; outstanding is net of it.
+    returned: str = "0.00"
     verified: str | None
     approved_relief: str
     outstanding: str
@@ -160,6 +180,7 @@ class OwnObligation(BaseModel):
     assessed: str
     assessed_at: datetime
     allocated: str
+    returned: str = "0.00"
     verified: str | None
     approved_relief: str
     outstanding: str
@@ -267,6 +288,12 @@ class RefundPortion(BaseModel):
     verified: bool
     authorized: str
     returned: str
+    # Audit E-A06 (round 2): the current treasury reconciliation this money stands on; none means it cannot
+    # be authorized or paid back yet.
+    reconciliation_id: UUID | None = None
+    # Audit round 3 (E-A06): authority still held (paid back plus usable unpaid) and what may be authorized.
+    committed: str = "0.00"
+    available: str = "0.00"
 
 
 class RefundExecution(BaseModel):
@@ -284,6 +311,9 @@ class RefundDecision(BaseModel):
     reason: str
     decided_at: datetime
     executions: list[RefundExecution]
+    # Audit round 3 (E-A06): newer treasury evidence makes an authorization unusable; its unpaid part is released.
+    current: bool = False
+    released: str = "0.00"
 
 
 class RefundReview(BaseModel):
@@ -296,7 +326,12 @@ class RefundReview(BaseModel):
     amount_under_review: str
     authorized: str
     returned: str
-    status: Literal["under_review", "declined", "authorized", "partially_paid", "paid"]
+    status: Literal[
+        "under_review", "declined", "authorized", "partially_paid", "paid", "reauthorization_needed"
+    ]
+    # Audit E-A08: later money joins the same undecided case; each addition is a new evidence version.
+    evidence_version: int = 1
+    open: bool = True
     portions: list[RefundPortion]
     decisions: list[RefundDecision]
 
@@ -447,6 +482,9 @@ class RevisionCreate(Command):
     idempotency_key: UUID
     limit: Money
     reason: Note
+    # Audit E-A10: the revision count the editor saw; a newer revision makes this edit a conflict.
+    # Round 2: required, so a stale client cannot skip the check by leaving it out.
+    expected_revisions: int = Field(ge=1, le=999999)
 
 
 class LevelAmounts(BaseModel):
@@ -503,6 +541,8 @@ class ExpenseCreate(Command):
     proof_asset_id: UUID
     shares: list[ExpenseShare] = Field(min_length=1, max_length=20)
     overrun_justification: Note | None = None
+    # Audit E-A11: the replacement of a corrected budgeted expense names its correction.
+    correction_id: UUID | None = None
 
     @model_validator(mode="after")
     def balanced(self) -> "ExpenseCreate":
@@ -599,6 +639,12 @@ class Statement(BaseModel):
     approved_relief: str
     verified_collections: str
     budget_use: list[BudgetUse]
+    # Audit E-A12: how each operational figure is scoped; all are rebuilt from facts dated at or before as_of.
+    measure_scope: dict[str, str] | None = None
+    # Round 2 (E-S02): when the figures were frozen. 'issued' = at issuance; 'upgrade' = a statement issued
+    # before migration 026, frozen once when that migration ran.
+    frozen_at: datetime | None = None
+    snapshot_basis: Literal["issued", "upgrade"] | None = None
 
 
 class StatementSummary(BaseModel):
@@ -618,6 +664,121 @@ class Export(BaseModel):
     id: UUID
     statement_id: UUID
     format: Literal["pdf", "xlsx"]
+    # Audit E-A13: 'requested' until a rendition succeeds ('available') or fails ('failed').
     outcome: str
     requested_at: datetime
     produced_at: datetime | None
+
+
+# --- Audit E-A01: annual fee editions --------------------------------------------------------------
+
+
+class FeeEditionCreate(Command):
+    """A dated dues amount for one academic year. It starts now or later and overlaps no other edition."""
+
+    idempotency_key: UUID
+    academic_year_id: UUID
+    amount: Money
+    effective_from: AwareDatetime
+    effective_until: AwareDatetime | None = None
+    reason: Note
+
+    @model_validator(mode="after")
+    def ordered(self) -> "FeeEditionCreate":
+        if self.effective_until is not None and self.effective_until <= self.effective_from:
+            raise ValueError("The edition must end after it starts")
+        return self
+
+
+class FeeEditionClose(Command):
+    idempotency_key: UUID
+    effective_until: AwareDatetime
+    reason: Note
+
+
+class FeeEditionQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    academic_year_id: UUID | None = None
+
+
+class FeeEdition(BaseModel):
+    id: UUID
+    academic_year_id: UUID
+    amount: str
+    effective_from: datetime
+    effective_until: datetime | None
+    assessments: int
+
+
+# --- Audit E-A05: treasury reconciliation, held funds and allocation corrections -----------------------
+
+
+class ReconciliationCreate(Command):
+    """The treasurer's reconciliation of one receipt (D037).
+
+    'allocated' examines live allocations (their exact total) and is the basis for a redistribution.
+    'reserved_for_review' holds unallocated money. 'available' records checked unallocated money.
+    'returned' is refused until the Q50 procedure for unmatched money is approved.
+    """
+
+    idempotency_key: UUID
+    fund_status: Literal["available", "reserved_for_review", "allocated", "returned"]
+    amount: Money
+    instructions: Note | None = None
+    allocation_ids: list[UUID] = Field(default=[], max_length=50)
+
+    @model_validator(mode="after")
+    def examined(self) -> "ReconciliationCreate":
+        if (self.fund_status == "allocated") != bool(self.allocation_ids):
+            raise ValueError("Only an 'allocated' reconciliation names allocations, and it must name some")
+        return self
+
+
+class HoldRelease(Command):
+    idempotency_key: UUID
+    reason: Note
+
+
+class RedistributionAuthorization(Command):
+    """Independent authorization of a redistribution: not the reconciler and not the payer."""
+
+    idempotency_key: UUID
+    evidence: Note
+
+
+class ReplacementPart(Command):
+    obligation_id: UUID
+    amount: Money
+
+
+class AllocationCorrection(Command):
+    """A compensating correction of one live allocation, based on an authorized reconciliation."""
+
+    idempotency_key: UUID
+    reconciliation_id: UUID
+    reason: Note
+    replacement: ReplacementPart | None = None
+
+
+class FundHold(BaseModel):
+    id: UUID
+    amount: str
+    held_at: datetime
+    released_at: datetime | None
+    release_reason: str | None
+
+
+class Reconciliation(BaseModel):
+    id: UUID
+    receipt_id: UUID
+    fund_status: str
+    amount: str
+    reviewed_at: datetime
+    instructions: str | None
+    authorized: bool
+    authorization_evidence: str | None
+    allocation_ids: list[UUID]
+    holds: list[FundHold]
+
+
+Receipt.model_rebuild()

@@ -138,6 +138,292 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 - E4 SQL checks: the runtime cannot execute the new functions or insert budget rows; the finance owner cannot update or delete budget revisions or overrun decisions, and cannot change D's media rows.
 - Frontend: `eslint` passes on the changed files and `vite build` succeeds. The page was not opened against a running backend (that needs Supabase settings).
 
+## Audit corrections
+
+An independent audit of `main` at `97387ac` (PR 64 merged with Package A) found 17 issues, E-A01 to E-A17. Corrections use the reserved migration range 021–029 and never edit migrations 001–020. Each step lists the finding IDs it closes, and each correction has a regression test that fails without it.
+
+### Step 1 · Money safety (migration `20261220002100_finance_audit_money_safety.sql`)
+
+| Finding | Correction | Regression test (`test_audit_money_safety.py`) |
+| --- | --- | --- |
+| **E-A03** (HIGH) duplicate economic receipts | `record_receipt` takes a new lock 1510 on the normalized reference (case and spaces ignored), then refuses `duplicate_receipt` 409. A bank reference is unique among bank transfers. For cash and manual receipts, the same payer, amount, reference and Algiers day is a duplicate unless `distinct_payment_reason` is given; that reason is kept in the audit trail. A bank reference can never be declared distinct. Same-key retries still return the original receipt. | `test_duplicate_economic_receipts_are_refused`: spacing and case variants, a racing pair (one 200, one 409), a cash duplicate, a declared distinct slip, a different amount |
+| **E-A04** (HIGH) posting ignores later verification | New `posting_guard`, called by `decide_posting` before an approval under the receipt, movement and plan locks. Receipt income posts only if the latest verification is still the positive one that existed at submission and covers exactly the receipt's current allocations; otherwise `verification_changed` 409. Rejection stays possible, and a resubmission binds to the current review. | `test_posting_rechecks_current_verification`: an allocation added after review, a later rejection, and a later fresh review all block the old submission; the resubmitted version posts once |
+| **E-A06** (HIGH) refunds without reconciliation | `decide_refund` (authorization) and `execute_refund` lock the reviewed money's receipts (1503 before 1505, the same order as verification) and require every named portion to be verified by the latest treasury finding (`unreconciled_funds` 409). Opening a review and declining stay possible. | `test_refunds_need_reconciled_money`: unverified money cannot be authorized; after verification it can; a later rejection blocks the payout until money is verified again |
+| **E-A07** (HIGH, finance part) proof not rechecked | `posting_guard` rechecks every proof attached to the movement (or its receipt): still `finance_proof`, `cleared`, not withdrawn, deleted or purged; otherwise `proof_required` 422. D's own attachment and retrieval permissions stay with module D. | `test_budget_reductions_and_posting_rechecks`: proof withdrawn after submission blocks posting |
+| **E-A10** (HIGH) unsafe budget revision | `revise_budget` refuses a reduction below what is already reserved plus spent at that level (`budget_exceeded`), and accepts `expected_revisions` (the revision count the editor saw) to refuse edits made from an outdated view (`conflict`). `posting_guard` also re-evaluates every limit the expense touches with its current edition: already spent plus this expense may exceed a limit only under an approved overrun bound to that current edition. | Same test: reductions below reserved and below spent refused, a stale edit refused, a current edit accepted |
+
+Other changes: new error codes in `service.py`; optional `distinct_payment_reason` on receipts and `expected_revisions` on revisions (both sent only when given, so earlier retries replay unchanged); test receipts now carry distinct references, as distinct real payments do; the finance fixture adds students 157–160 with paid seats 3107–3110 and a withdrawable cleared proof 3303; the shared runner lists migration 021.
+
+Verification: 143 passed (139 existing + 4) on a fresh database and when upgrading populated 013 and 019 baselines (PostgreSQL 16.15, Unix socket, TCP disabled). With migration 021 replaced by an empty file, all 4 new tests fail. `ldc_app_runtime` still executes only `ldc_finance_api.command`; all new and replaced functions belong to `ldc_finance_owner`.
+
+### Step 2 · Callers, read scope, fee editions and holds (migration `20261220002200_finance_audit_callers_fees_holds.sql`)
+
+| Finding | Correction | Regression test (`test_audit_callers_fees_holds.py`) |
+| --- | --- | --- |
+| **E-A09** (HIGH) internal operations open to any caller | In `command`, `assess_obligation` and `coverage` now require the acting principal to be the person the source belongs to (the student's own registration or membership transaction), or a caller holding the new capability `finance.assess` (`assess`/`financial_obligation`). Assess still checks the source owner, and coverage still answers `denied` for a foreign source. Staff permissions do not grant these contracts. A keeps its narrower 020 entry points. | `test_assessment_and_coverage_need_the_owner_or_a_module_caller`: another student, the treasurer and the president are refused; the owner and the module caller get the same single debt |
+| **E-A17** (MEDIUM) club totals behind any finance grant | `ledger_totals` needs `finance.read`; `budgets` and `budget` need `finance.read` or `finance.budget`, in both FastAPI (`Reader`, new `PlanReader`) and SQL (`required` now accepts alternatives such as `finance.read|finance.budget`). | `test_club_totals_need_an_explicit_read_scope`: a clerk holding only `finance.record` cannot see totals or plans but keeps the clerk's own scope |
+| **E-A01** (HIGH) no fee administration | New `create_fee_edition`, `close_fee_edition` and `fee_editions` (permission `finance.fees`, `manage`/`fee_edition`), with routes `GET`/`POST /finance/fee-editions` and `POST /finance/fee-editions/{id}/closures`. An edition never starts in the past and never overlaps another edition of the same academic year (lock 1511 per year). An open edition is closed once, from now on (the only update allowed, on `effective_until`). Existing debts keep their edition and amount. | `test_fee_editions_are_dated_and_never_overlap`: overlap, past start and missing permission refused; rollover (close, then new edition); replays; an existing 100.00 debt unchanged |
+| **E-A02** (HIGH, finance part) event debts without a live hold | A new event debt needs B's unreleased seat hold for that registration, inside its payment window. The hold's frozen quote is the debt and must equal the caller's quote (`hold_required` 409, `conflict` 409). An expiry review requires an `expired_reservation_id`, and the seat must be this obligation's own registration, released with basis `expired`. This is checked **before** the replay, so another obligation can never obtain an existing case. | `test_event_debts_need_a_live_hold_with_its_frozen_quote`, `test_expiry_review_needs_its_own_released_seat` |
+
+Shared or cross-module changes in 022 (please confirm): column SELECT on `ldc_identity.academic_year` (id, designation, dates) and more columns of B's `ldc_event.seat_reservation` (allocated time, quote, payment due, release basis); an INSERT policy and a one-time-close UPDATE policy on `ldc_finance.annual_fee_edition`. B still owns the atomic hold, confirm and expiry transitions (shared transactional locking needs B's lock order).
+
+Test data: live holds for the held registrations; student 154's debt is now assessed in the fixture while its hold was live, before the release; a second event 3005 (price 1800) with no hold, an overdue hold and a 1500 frozen quote; a synthetic module caller (subject 2, `finance.assess`) and a verified clerk (student 157, `finance.record` only).
+
+Verification: 148 passed on a fresh database and when upgrading populated 013 and 019 baselines. With migration 022 replaced by an empty file, the 4 database-side tests fail; the read-scope test checks the FastAPI side.
+
+### Step 3 · Reconciliation, held funds, corrections and refund cases (migration `20261220002300_finance_audit_reconciliation_corrections.sql`)
+
+| Finding | Correction | Regression test (`test_audit_reconciliation_corrections.py`) |
+| --- | --- | --- |
+| **E-A05** (HIGH) no reconciliation, holds or compensating corrections | New `allocation_live`: an allocation counts while it is effective and no compensating reversal names it. Every cap, verification, refund and posting rule now reads live allocations. New `reconcile_receipt` (`finance.verify`) records a treasury reconciliation (D037): `allocated` names live allocations and their exact total; `reserved_for_review` holds unallocated money so it cannot be allocated; `available` records checked unallocated money; `returned` answers `policy_pending` 409 because the Q50 procedure for unmatched money is not approved. `release_fund_hold` releases a hold once, with a reason. `authorize_redistribution` (`finance.validate`) records the independent authorization once; the reconciler and the payer cannot authorize. No materiality threshold is approved, so every redistribution needs it. `correct_allocation` (`finance.allocate`) never edits the original: it adds a `reversal` row and, if asked, a `replacement` row (same student, never more than the original or the target's remaining debt). It needs an authorized `allocated` reconciliation of that allocation with instructions, refuses money in a refund case, and the corrector cannot be the authorizer. A replacement counts for coverage only after a new verification names it. The receipt view shows held, available, reconciliations and each row's kind, link and live state. | `test_holds_and_compensating_allocation_corrections`: a hold blocks allocation, `returned` is closed, a hold is released once; correction refused without reconciliation and before authorization; the original stays, the reversal and replacement point to it, the receipt is conserved; dues coverage drops at once, event coverage rises only after re-verification; an outdated verification is refused |
+| **E-A08** (HIGH, finance part) expiry case and coverage | Opening the expiry case again for the same seat now adds money credited after the case opened to the **same** case while it is undecided (audit `finance.refund_review.evidence_appended`, `evidence_version` in the view). After a decision, nothing is added: `policy_pending` 409 until the Q49/Q52 rules are approved. Coverage is `unavailable` only while a case is open at the evaluation instant (opened, and not yet decided with every authorized amount paid). Refunded money no longer counts (`returned`). Deadlines, pauses and escalation stay disabled (Q49/Q52). | `test_expiry_case_takes_later_money_and_resolves`: one case, a late payment joins it (800 → 1300, version 2), replay keeps the same case, coverage unknown while open and known again after the decision, later money after the decision waits |
+| **E-A11** (MEDIUM) replacement expense not linked | `submit_expense` accepts `correction_id`. The correction must exist, its original must be a posted budgeted expense, its reversal must not be rejected, and it takes one replacement. The replacement is stored with nature `replacement` and linked once on the correction (the only update allowed, on `replacement_movement_id`). It still passes every proof and limit check, and posts only after its reversal. | `test_replacement_expense_names_its_correction`: unknown correction refused, link visible on the correction, a second replacement refused, early posting refused, posting after the reversal |
+
+Shared or cross-module notes for Step 3 (please confirm): no shared object changed. The identity projections in migrations 012, 014 and 019 (owned by A) still treat any corrected receipt as unknown for `dues_satisfied`; that is conservative, and A can switch to `membership_coverage_v1`, which now follows the live and re-verified rules. Module B still owns the actual expiry consumer; the test releases seat 3220 on B's behalf through a fixture-only grant.
+
+Verification: 151 passed (148 + 3) on a fresh database and when upgrading populated 013 and 019 baselines. With migration 023 replaced by an empty file, all 3 new tests fail. `ldc_app_runtime` still executes only `ldc_finance_api.command` and holds no privilege on the new tables.
+
+### Step 4 · Statement figures, exports and the Budget page (migration `20261220002400_finance_audit_statements_exports.sql`)
+
+| Finding | Correction | Regression test |
+| --- | --- | --- |
+| **E-A12** (HIGH) verified collections ignore later findings | `statement_view` counts an allocation once, in the period of its first positive check, and only if the finding in effect at the statement's cutoff still verifies it (new `allocation_verified(allocation, instant)` and `first_verified_at`). A later rejection, a newer review that leaves it out, or a reversal removes it from that instant on. Every operational figure is rebuilt only from facts dated at or before `as_of`, and a new `measure_scope` says how each one is scoped (pending: open at `as_of`; rejected and relief: decided in the period; collections: as above). | `test_audit_statements_exports.py::test_verified_collections_follow_the_finding_at_the_cutoff`: a rejection lowers a new statement by 100.00, the earlier statement keeps its figure |
+| **E-A13** (MEDIUM) export fidelity and outcome | `exports.py`: the budget-use section is exported; an amount above 15 significant digits is written as exact text in XLSX; PDF rows are wrapped (at cell borders, then spaces), never cut; text outside the built-in font's Windows-1252 letters is written as its Unicode code (`<U+0627>`) instead of being lost, and XLSX keeps the original. `request_export` now records `requested`; the download route records `available` only after a successful rendition, or `failed` (answered 503 without raising, so the record is kept). An available export never changes again. | `test_exports_keep_budget_use_rows`, `test_pdf_wraps_long_text_and_keeps_other_scripts`, `test_xlsx_never_rounds_large_amounts` (no database), the outcome lifecycle in the statement test, and the E4 export test now expects `requested` before download |
+| **E-A16** (MEDIUM) Budget page uses UTC and floats | New `frontend/src/pages/board/Budget/budgetMath.js`: the reporting year, month and current plan follow the Algiers civil date; money is kept as whole centimes (BigInt) and shown exactly; only the progress-bar percentage is approximate. `BudgetPage.jsx` uses it. | `budgetMath.test.js` (Node's built-in runner, `node --test src/pages/board/Budget/budgetMath.test.js`, no new package): 23:30 UTC on 31 January and 31 December, plan choice, exact sums |
+
+Still open for E-A13: real Arabic glyphs in the PDF need an embedded font file (a new asset); please decide whether the club wants one. E-S02 was not done in step 4; it is closed in round 2 step B below. E-S03 (timing and size limits) is still open.
+
+Verification: 155 passed (151 + 4) on a fresh database and when upgrading populated 013 and 019 baselines; 53 non-database tests pass; frontend lint, build and the 3 Node tests pass. With migration 024 replaced by an empty file, the statement test and the updated E4 export test fail. `ldc_app_runtime` still executes only `command` and cannot update `report_export`.
+
+## Audit round 2 · Independent verification of PR 70
+
+Amine verified PR 70 (head `ad70996`, proposed merge `17f8286`) on PostgreSQL 17.12 and answered **BLOCK**: all 202 tests passed, but independent checks reproduced four defects and two runner and rollout gaps. This round fixes them in two new migrations, **025** and **026**, inside the reserved range 021–029. Migrations 001–024 and 030–032 are byte-for-byte unchanged. Every correction has a regression test that reproduces the defect and fails without its migration.
+
+### The six blockers
+
+| # | Defect found by the verification | Correction | Regression test | Without the fix |
+| --- | --- | --- | --- | --- |
+| 1 | **E-A06** refund authorization and payout used current verification, not a recorded reconciliation | 025: new `refund_basis(allocation)`, the latest `allocated` reconciliation that names the allocation. It counts only while the allocation is verified, no verification of its receipt is newer, and every allocation it examined is still live. `decide_refund` needs a basis for every authorized portion, and the authorizer cannot be the reconciler (`forbidden`). `execute_refund` needs the basis to be the one in force when the decision was made (`reviewed_at <= decided_at`): new verification or reconciliation evidence after a decision needs a new decision. Both checks run under the receipt locks (1503 before 1505). The review view shows `reconciliation_id` per portion. | `test_audit_money_safety.py::test_refunds_need_reconciled_money`: verified but unreconciled money is refused; after reconciliation it is authorized; a later rejection, a re-verification, and a newer reconciliation each block the old decision's payout; a new decision on current evidence is paid | fails (verified-only money is authorized) |
+| 2 | **E-S02 / E-A12** an issued statement changed: a concurrent, earlier-dated verification moved verified collections from 75.00 to 175.00 | 026: new insert-only table `ldc_finance.statement_snapshot` (one row per statement: `figures`, `frozen_at`, `snapshot_basis`). `issue_statement` freezes every figure in the issuing transaction. `statement_view` reads the snapshot, and downloads render from it. Statements issued before 026 are frozen once by the migration, from facts dated at or before their cutoff, and marked `upgrade`. The PDF and XLSX show a `Frozen` row. | `test_audit_round2_statements.py::test_an_issued_statement_keeps_its_figures` (two connections: a verification is recorded but not committed, the statement is issued, then the verification commits) | fails: the same statement reads 125.00 instead of 75.00 |
+| 3 | **E-A05 / E-A08** a refund from one receipt consumed another receipt's verified coverage | 025: new `returned_from(allocation, at)` and `verified_net_to(obligation, at)`. Each verified live allocation counts minus what was paid back from that same allocation. Coverage uses it. Receipts show `returned` in total and per allocation. | `test_audit_round2_refunds_fees.py::test_a_return_reduces_only_its_own_allocation`: two 50.00 receipts on one dues debt; the first is paid back; rejecting the first receipt keeps 50.00 verified (the verification saw 0.00) | fails |
+| 4 | **E-A01** two closures of one fee edition both returned success and both were audited | 025: `close_fee_edition` reads the edition again after the year lock (1511) and writes the audit and the completed request only when its own update closed the edition; otherwise `conflict`. | `test_conflicting_fee_closures_cannot_both_succeed`: both requests are held behind the year lock, then released: one 200 and one 409, the loser's retry is still 409, the winner's retry replays | fails: `[200, 200]` |
+| 5 | Native runner `run_native_postgres.py` chose fixture boundaries by list position; `--upgrade-from 13` loaded the governance fixture before 030 | New `upgrade_plan()` picks the baseline by migration number (the 030–033 baselines also hold 001–020) and loads each fixture group once the migration it needs (018, 019, 030, 031, 032, 034) is applied. A baseline that already holds newer migrations applies the older pending 021–026 afterwards. Amine's `--upgrade-from 32/33` and acceptance fixture (from `main`) use the same plan. The suite timeout is 300 s (the review measured 121–138 s on Windows for 202 tests). | Every path below ran with this same function (the Linux harness imports it) | the stock 013 schedule aborted before pytest |
+| 6 | No proof of the migration-history rollout for a database that already has 032 | Tested with the real Supabase CLI on a disposable database (procedure below) | `supabase db push` default, `--include-all --dry-run`, real push, `migration list`, then the full suite on that database | — |
+
+### Partially fixed items reviewed again
+
+| Finding | Round 2 | Status after round 2 |
+| --- | --- | --- |
+| E-A10 budget edits from a stale view | `expected_revisions` is now **required**, in both the API schema (422) and SQL (`invalid_input`). Regression test: an edit without it is refused. | fixed for finance |
+| E-A11 rejected replacement occupied the slot for good | `submit_expense`: only a replacement whose posting was **rejected** frees the slot; a pending or posted one keeps it. The link moves once to the resubmission (a new UPDATE policy that only allows moving away from a rejected replacement), the rejected movement and its rejection stay, and the move is audited (`finance.correction.replacement_resubmitted`). Test: `test_a_rejected_replacement_can_be_resubmitted`. | fixed |
+| E-A02 null deadline, hold allocated after the instant | `assess` needs a hold with `payment_due` set and `allocated_at <= instant`. Test: `test_an_event_debt_needs_a_hold_with_a_deadline` (fixture seat 3224 has no deadline). | finance part fixed; B still owns the transitions |
+| E-A13 export acceptance | New test `test_a_failed_rendition_is_recorded_and_access_is_rechecked`: an injected render failure answers 503 and leaves the export `failed` (never `available`); a user without `finance.export` gets 403 for a known export id; the next successful download makes it `available`. Downloads now come from the frozen snapshot, so they no longer drift. | finance part fixed; Arabic glyphs still need a font decision; no XLSX reader round trip (no workbook package is installed, and adding one needs approval) |
+| E-A08 `source_version` has no as-of filter | Not changed. `refund_reviewed_portion` has no time column, so a dated count needs a schema change. Coverage amounts are dated correctly. | open, recorded |
+| E-A17 protected detail reads use the generic finance guard | Not changed: the approved read scope for receipts and obligations is a governance decision (A with E). | needs A |
+| E-A14, E-A15, E-S01, E-S03, E-A07 (D part), E-A09 (B contract) | No finance change possible without the other owners. | see "Needs other owners" |
+
+### Migration-history procedure for a database that already has 032
+
+Supabase's planner refuses local migrations older than the newest one recorded on the database. Migrations 021–026 are older than 030–032, so a normal push stops. The safe procedure, proven on a **disposable** database only (never the online Supabase):
+
+1. Back up and use a disposable copy first. Check the history: `supabase migration list --db-url <copy>`. Expected: remote has 001–020 and 030–034; 021–026 are local only.
+2. Dry run without the flag: `supabase db push --db-url <copy> --dry-run`. Observed: error `DbPushMissingRemoteError`, "Found local migration files to be inserted before the last migration on remote database", listing exactly 021–026.
+3. Dry run with the flag: `supabase db push --db-url <copy> --dry-run --include-all`. Observed: "Would push these migrations" with exactly the six files 021–026, no seeds and no roles.
+4. Apply: `supabase db push --db-url <copy> --include-all`. Observed: the six files applied in order, then `migration list` shows all 31 versions on both sides and a new dry run says "Remote database is up to date".
+5. Run the complete suite against that database. Observed: 217 passed.
+6. Only after Amine approves, repeat steps 1–4 on the real project, reading the dry-run list before answering the prompt. The history then records the SQL that actually ran.
+
+The disposable copy was built with the team runner's schedule for a baseline holding 001–020 and 030–034 (all synthetic fixtures loaded, 021–026 left pending), and its history was recorded with `supabase migration repair --status applied` for those 25 versions. The same check was first run with history through 032, before `main` gained 033 and 034, with the same result. CLI 2.122.1 was installed in a scratch folder only; the project gained no package.
+
+### Round 2 results
+
+The branch was rebased onto `main` at `4be5507` (Package A PRs 71–73, migrations 033 and 034, which do not touch finance objects). Results on the rebased branch:
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–026, 030–034 | 217 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 (team schedule by migration number) | 217 passed each |
+| Supabase CLI history path (history through 034, then `--include-all` 021–026) | 217 passed |
+| Without 025: the four new round 2 tests and the refund test | 5 fail |
+| Without 026: the statement test | fails, 75.00 becomes 125.00 |
+| Statement issued before 026, then 026 applied | frozen at its figure, marked `upgrade` |
+| Privileges | `ldc_app_runtime` still executes only `command`; nobody can update or delete `statement_snapshot`; `ldc_finance_owner` can only select and insert |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+| Package A live browser tests (disposable FastAPI and PostgreSQL, clean database) | 11 passed |
+| Frontend: eslint on the Budget page, `node --test` budget math, `vite build` | clean, 3 passed, built |
+
+Database version: these runs used **PostgreSQL 16.15**, the version available in this workspace (the browser spec's title says 17.12, but the server here was 16.15). The 17.12 run is for the next independent verification.
+
+Test changes, so the reviewer can check them: `test_refunds_need_reconciled_money` now also refuses verified-but-unreconciled money and payouts after newer evidence; `test_refund_review_decision_and_partial_payouts` records the reconciliation before the decision (one added step, no assertion removed); the budget tests send `expected_revisions`. The finance fixture adds a far-future synthetic academic year 906 (fee race only) and student 157's seat 3224 with no deadline. No test was removed or skipped, and Package A tests are unchanged.
+
+Shared files touched in round 2 (please confirm, Amine): `backend/tests/run_native_postgres.py` (schedule by migration number, timeout; your 032/033 options and acceptance fixture kept) and `backend/tests/run_isolated_postgres.py` (inventory lists 025 and 026 beside your 033 and 034).
+
+### Needs other owners (not changed by finance)
+
+- **E-A14** (C, Shared): finance emits `waiver.decided`, `refund_review.opened`, `refund.decided`, `refund.executed` and `ledger.posted`, while `backend/app/shared/events.py` names `waiver.approved`, and the worker has no finance consumer. The names and the consumer must be agreed with C and Shared before notifications are delivered.
+- **E-A15** (frontend owners): the treasurer screens in `frontend/src/admin/` and the routes in `frontend/src/App.jsx` are prototypes with in-memory data. They are outside the finance folders, so they were not changed. Proposal: label them "Prototype, not connected" or hide them until each is connected to the finance API (which now has every operation they need).
+- **E-A02 / E-A08** (B): the actual hold-confirm and expiry transitions and B's expiry call into finance.
+- **E-A07** (D): attachment and retrieval permissions for finance proofs.
+- **E-S01** (governance, Amine): may the president both authorize a refund and approve its posting? Until confirmed, this overlap is not treated as verified.
+- **E-A17 detail reads** (A with E): the approved scope for reading receipts, obligations and person debts. Until then they keep the generic finance guard.
+- **E-S03** (E with Shared operations): representative report size, timing and workbook-reader limits.
+- **Arabic PDF text** (team decision): embedding a font file is a new asset; until then non-Latin text in the PDF is written as `<U+XXXX>` codes and kept exactly in XLSX.
+- **Release** (Amine): use the `--include-all` procedure in rounds 3 to 5 (nine files, 021–029) with Supabase CLI pinned to 2.122.1, after a dry run on a disposable copy. CLI 3.6.0 selected none of the missing files in Amine's check.
+- **Migration numbers** (team): 029 was the last number reserved for finance. Any further finance migration needs a number agreed with the team first.
+- **E-A08 `source_version` as-of** (E, schema change): the evidence version still counts evidence after the evaluation instant. A dated count needs a time column on refund portions, so it waits for a schema decision.
+
+## Audit round 3 · Second independent verification of PR 70
+
+Amine verified PR 70 again (head `a0dd297`, proposed merge `0743776`) on **PostgreSQL 17.12** and answered **BLOCK**. All 217 tests passed and the six round 2 blockers passed their original checks, including the migration-history rehearsal with Supabase CLI 2.122.1. Two refund defects found outside the suite still block the merge. This round fixes both in one new migration, **027** (`20261220002700_finance_audit_round3_refund_authority_balances.sql`), inside the reserved range 021–029. Migrations 001–026 and 030–034 are byte-for-byte unchanged. 027 adds no table, policy, grant or lock: it replaces five finance functions and adds three read-only helpers.
+
+### The two blockers
+
+| # | Defect found by the verification | Correction (027) | Regression test | Without 027 |
+| --- | --- | --- | --- | --- |
+| 1 | **E-A06 / D039** a stale authorization stranded the whole refund amount. After newer verification and reconciliation, the old decision correctly could not pay (`unreconciled_funds`), but a fresh decision for the same 800.00 got `refund_exceeded`, because the cap subtracted every past authorization (`authorized_on`, 017) | New `decision_current(decision, portion)`: an authorization stays usable only while the reconciliation the portion stands on is the one in force when it was decided (same rule as payout in 025). New `committed_on(portion)`: money already paid back, plus the unpaid part of decisions that are still usable. The unpaid part of an unusable decision is **released**. New `released_by(decision)` shows how much. `decide_refund` now caps on `committed_on`, and before the new decision it writes one audit event `finance.refund.authority_released` for each earlier decision whose unpaid authority it releases. Old decisions, their amounts and executions are never changed. Evidence times are server clock times and the basis only moves forward, so a released decision can never become usable again: it cannot pay, and its amount cannot be counted twice. The review view adds `committed` and `available` per portion, `current` and `released` per decision, and the status `reauthorization_needed`. | `test_audit_round3_refund_authority_balances.py::test_stale_full_authority_can_be_authorized_again` (full 100.00 stranded, two fresh decisions race and exactly one wins, release audited once, fresh decision paid, old one still blocked, nothing more authorizable) and `::test_stale_partial_authority_releases_only_the_unpaid_part` (40.00 paid, 60.00 released, 61.00 refused, 60.00 authorized and paid) | fresh decision: `409 refund_exceeded` |
+| 2 | **E-A05 / BR-FIN-001/004/007** returned money still counted against the balance. After one of two 50.00 receipts was paid back and its verification rejected, coverage and the Package A bridge correctly said 50.00 was still due, but the obligation showed 0.00 outstanding, a new 50.00 payment got `obligation_exceeded`, and a 50.00 waiver got `relief_exceeded`, because those used gross allocations (015/016, 017, 023) | `allocated_to(obligation)` now counts each live allocation minus what was paid back from that same allocation (the same netting as coverage in 025). It is the single amount behind the obligation balance, the payment allocation limit, the allocation-correction limit and both waiver limits, so they all agree with coverage. A receipt's own limit (`allocated_from`) stays gross, so returned money can never be allocated again. The obligation view keeps `allocated` as the gross history and adds `returned`; `outstanding` is net. The student's own view shows `returned` too. | `::test_returned_dues_can_be_paid_or_waived_again`, through **Package A's real approval and 020 bridge**: student 166 applies, the board approves (real assessment), two 50.00 receipts make dues satisfied, one is reconciled, refunded and its verification rejected; membership stays active with dues unsatisfied; staff and student views show 50.00 returned and 50.00 outstanding; reusing the returned receipt gives `receipt_exceeded` and 60.00 gives `obligation_exceeded`; a 50.00 waiver proposal is accepted (then rejected); a new 50.00 payment is accepted and verified, and Package A reports dues satisfied again; after that, 1.00 more relief or payment is refused | outstanding `0.00`, payment `409 obligation_exceeded`, waiver `409 relief_exceeded` |
+
+### Decisions made before 025 (legacy authorizations)
+
+A decision recorded before 025 has no treasury reconciliation basis, so it cannot pay after 025, and until 027 its unpaid part was stranded too. With 027 it follows the same rule: what it already paid stays counted, and its unpaid part is released. Rehearsal on a disposable database built at the step 4 commit (`8c8d771`, migrations through 024 with 030–034), using that commit's own refund tests to create three old decisions (600.00 paid, 500.00 paid, and 200.00 with only 150.00 paid), then 025, 026 and 027 applied:
+
+- The two fully paid decisions keep their amounts and release nothing. The partly paid one releases exactly 50.00. The portion's committed authority goes from 800.00 to 750.00, so 50.00 becomes available.
+- Through the API: the old decision's payout is refused (`unreconciled_funds`). After a new reconciliation, a fresh decision for 51.00 is refused (`refund_exceeded`), and one for 50.00 is authorized and paid. The portion ends at 800.00 returned of 800.00, and the old decision is unchanged.
+
+### Migration-history procedure (Supabase CLI **2.122.1**, pinned)
+
+The procedure from round 2 is unchanged, now with **seven** pending files, 021–027. It was rehearsed again on a disposable database with history 001–020 and 030–034 (25 versions, all synthetic fixtures loaded):
+
+1. `supabase --version` must print **2.122.1**. Amine found that CLI **3.6.0** listed the missing files but its dry runs said "up to date" and selected none, even with `--include-all`. So the rollout uses 2.122.1, or a newer CLI only after the same rehearsal has passed with it.
+2. `supabase migration list --db-url <copy>`: 021–027 are local only.
+3. `supabase db push --db-url <copy> --dry-run` refuses with `DbPushMissingRemoteError` and lists exactly 021–027.
+4. `supabase db push --db-url <copy> --dry-run --include-all` prints "Would push these migrations" with exactly the seven files 021–027 in order, no seeds and no roles. **Check all seven names before going on.**
+5. `supabase db push --db-url <copy> --include-all` applies them in order. History then has 32 versions on both sides, and a new dry run says "Remote database is up to date".
+6. Run the complete suite on that copy: 220 passed.
+7. Only after Amine approves: repeat on the real project with the same pinned CLI, reading the dry-run list before answering the prompt.
+
+### Round 3 results (PostgreSQL 16.15 in this workspace; Amine's runs use 17.12)
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–027, 030–034 | 220 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 220 passed each |
+| Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–027) | 7 files applied, 32 versions, empty final plan, 220 passed |
+| Without 027: the three new tests | 3 fail. Amine's exact codes reproduce: `refund_exceeded`, outstanding `0.00`, `obligation_exceeded`, `relief_exceeded` |
+| Legacy decisions from before 025, then 025–027 | unpaid part released, paid amounts kept, fresh decision limited to the released amount (above) |
+| Privileges | `ldc_app_runtime` still executes only `command`; the three new helpers belong to `ldc_finance_owner` and are not executable by the runtime |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+
+Every round 1 and round 2 correction is kept: the earlier tests all still pass unchanged. Test changes in round 3: one new test file with the three tests above. The finance fixture adds finance-only students 161–163 (approved terms 1361–1363) and student 166 (verified, not a member, used for the real Package A approval). No test was removed or skipped, and no Package A test was changed.
+
+Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 027 after 026. One line.
+
+## Audit round 4 · Third independent verification of PR 70
+
+Amine verified PR 70 a third time (head `597054c`, proposed merge `b64ff5a`) on **PostgreSQL 17.12** and answered **BLOCK** with one new finding. Both round 3 blockers were resolved, and all 220 tests passed on 17.12. Migration 027 made a replacement refund possible but left the completed case open, so coverage stayed on hold. This round fixes that in one new migration, **028** (`20261220002800_finance_audit_round4_refund_case_closure.sql`), inside the reserved range 021–029. Migrations 001–027 and 030–034 are byte-for-byte unchanged. 028 adds no table, policy, grant or lock: it replaces `review_open_at` and the review view, and adds one read-only helper.
+
+### The blocker
+
+| Defect found by the verification | Correction (028) | Regression test | Without 028 |
+| --- | --- | --- | --- |
+| **E-A06 / E-A08** a refund paid in full through a replacement authorization stayed `open = true`. In the reviewer's case, 20.00 of a 50.00 decision was paid, newer evidence released 30.00, and a fresh decision paid it. `review_open_at` (023) compared every share **ever** authorized (80.00) with the amount paid (50.00), so the case never closed. Coverage (025) holds while a case is open, so it stayed `unavailable` even after a fresh payment settled the dues, and Package A reported `dues_satisfied = null` | New `unusable_since(decision, portion)`: the instant an authorization stopped being usable. That is the first newer verification of the receipt or newer `allocated` reconciliation naming the allocation, or the decision's own time for a decision made before 025, which never had a basis. It is NULL while the decision is usable (same rule as 027's `decision_current`). `review_open_at(review, at)` now says a case is open while it is undecided, or while some authorization has an unpaid share that **no newer decision has replaced**. An unusable share is replaced by any decision on the case made after it became unusable: a fresh authorization or a decline. So a case **waiting for reauthorization stays open**, and a fully paid replacement **closes** it. Only decisions, payouts and evidence dated at or before the instant count, so answers for past instants do not change. The review status agrees: a case closed by a decline after stale authority reads `declined` (or `paid` if something was already paid back). | `test_audit_round4_refund_case_closure.py::test_a_replaced_refund_closes_its_case_and_settlement_restores_coverage`, through **Package A's real approval and 020 bridge** (student 167): two 50.00 receipts make dues satisfied; 20.00 of a 50.00 refund is paid; newer evidence leaves the case `reauthorization_needed` and **open**, coverage `unavailable`, Package A `dues_satisfied = null`; the replacement pays 30.00 and the case is `paid` and **closed**, with both decisions and payouts kept; coverage reports 50.00 returned and 50.00 outstanding (`unsatisfied`), and Package A says `false`; a fresh verified 50.00 payment gives `satisfied` and Package A says **`true`**. Also `::test_a_decline_after_stale_authority_closes_the_case` (student 163): a decline after stale authority closes the case unpaid, and coverage is satisfied again. | `paid` with `open = true`; the decline case stays open |
+
+### Decisions made before 025 and past instants
+
+Rehearsed on a disposable database built at the step 4 commit (`8c8d771`, migrations through 024 with 030–034). That commit's own finance suite (31 tests) created the old refund cases, including a 200.00 decision with only 150.00 paid. Then 025, 026, 027 and 028 were applied:
+
+- **History is unchanged.** `review_open_at` was evaluated for every case at 23 instants (before opening, at opening, at and just after every decision, at every payout, and with no limit) before the upgrade and again after 028. All 23 answers were identical.
+- **The legacy case through the API:** after the upgrade it reads `reauthorization_needed` and open, and the old decision's payout is refused (`unreconciled_funds`). After a new reconciliation it is still open. A fresh decision for the released 50.00 is authorized and paid, and the case is `paid` and closed, with `available` 0.00 and the old 200.00 decision kept. Evaluated just before the replacement decision, the case is still open; evaluated afterwards it is closed. All earlier instants keep their old answers.
+
+### Migration-history procedure (Supabase CLI **2.122.1**, pinned)
+
+Unchanged from round 3, now with **eight** pending files, 021–028. On a disposable database with history 001–020 and 030–034 (25 versions), the default dry run refuses with `DbPushMissingRemoteError` and lists 021–028. `--include-all --dry-run` lists exactly those eight files in order, with no seeds and no roles: **check all eight names**. The push applies them, history then has **33** versions on both sides, the final dry run is empty, and the complete suite passes on that database (results below). The real project still waits for Amine's approval and uses the same pinned CLI.
+
+### Round 4 results (PostgreSQL 16.15 in this workspace; Amine's runs use 17.12)
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–028, 030–034 | 222 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 222 passed each. In one of five runs of the `--upgrade-from 20` path, two shared worker tests failed (`test_shared_services.py::test_concurrent_idempotency_and_claiming` and `test_cross_package_integration.py::test_cross_package_shared_delivery_suppresses_unusable_institutional_recipient`): one job was claimed twice, and a delivery was sent instead of suppressed. Both are job-timing checks in shared code that finance does not touch. The other four runs of that path, and every other run, passed all 222. Reported for Amine; not changed. |
+| Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–028) | 8 files applied, 33 versions, empty final plan, 222 passed |
+| Without 028: the two new tests | 2 fail (`paid` with `open = true`; the declined case stays open) |
+| Legacy decisions from before 025, then 025–028 | past answers identical at 23 instants; the legacy case closes after its replacement is paid |
+| Privileges | `ldc_app_runtime` still executes only `command`; `unusable_since` belongs to `ldc_finance_owner` and is not executable by the runtime |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+
+Every earlier correction is kept, and all earlier tests pass unchanged. Test changes in round 4: one new test file with the two tests above, and fixture student 167 (verified, not a member, used for the real Package A approval). No test was removed or skipped, and no Package A test was changed.
+
+Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 028 after 027. One line.
+
+## Audit round 5 · Fourth independent verification of PR 70 (consolidated refund lifecycle)
+
+Amine verified PR 70 a fourth time (head `a5f9e85`, proposed merge `c228eb5`) on **PostgreSQL 17.12**: the round 4 scenario passed end to end, and all 222 tests passed. Two adjacent cases still failed, and he asked for one consolidated refund lifecycle instead of more case-by-case fixes. Migration **029** (`20261220002900_finance_audit_round5_refund_lifecycle.sql`) is the **last number in the reserved range 021–029**. Any further migration needs a number agreed with the team first. Migrations 001–028 and 030–034 are byte-for-byte unchanged. 029 adds no table, policy, grant or lock, and changes no decision, share, execution or audit row.
+
+### What was wrong
+
+| Defect found by the verification | Why it happened |
+| --- | --- |
+| A review with two portions read `paid` with `open = true` while the older portion still needed a new decision | 027/028 computed the status from the **latest** authorization only, but the open flag from **all** shares. The two rules disagreed when a newer decision on a different portion was paid before the older one went stale. |
+| A declined pre-025 case reopened after a later verification, and the same query at the decline's own timestamp changed from closed to open | 028's `unusable_since` used the decision time only while no later evidence existed. A later verification moved that instant past the decline, so the decline no longer counted, even for earlier cutoffs. |
+
+### One lifecycle (029)
+
+Every refund answer now comes from the same per-share state at one instant:
+
+1. **Did the authorization ever have a basis?** `refund_basis_at(allocation, at)` is the 025 refund basis evaluated only on facts dated at or before `at`. A decision with no basis at its own decision time (any pre-025 authorization without a recorded reconciliation) is unusable **from its decision time**, whatever evidence comes later. Later evidence can no longer move that point.
+2. **When did a usable authorization stop being usable?** `unusable_since(decision, portion)` is the first later verification of the receipt, the first later `allocated` reconciliation naming the allocation, or the first reversal of an allocation its basis examined. It is NULL while the decision is usable. Facts are insert-only and dated by the server clock, so once this instant is reached it never changes.
+3. **The state of each authorized share at an instant** (`share_state_at`):
+   - **paid:** fully paid back by that instant;
+   - **usable:** unpaid and still payable;
+   - **resolved:** unusable, and addressed by a later decline or by a later authorization **of the same portion**;
+   - **awaiting:** unusable and not yet addressed.
+4. **The review at an instant** (`review_state_at`): `under_review` until its first decision; `reauthorization_needed` if any share is awaiting; `authorized` or `partially_paid` if any share is still payable; otherwise `declined` (nothing paid back) or `paid`. **Open** means one of the first four, and **status and open are computed from the same state at the same instant**, so they always agree.
+5. **Everyone reads the same rule:** coverage (and so the Package A 020 bridge), the review view's `status` and `open`, the refund cap and released amounts (027's `decision_current`), and payout. `execute_refund` now checks `decision_current` instead of its own copy of the basis test; the 025 decision checks are unchanged.
+
+A decline addresses only shares that were already unusable when it was made. A share that is still payable stays payable, so a decline never silently cancels authority that the payout step would still honor.
+
+### Regression matrix
+
+| Dimension | Where it is tested |
+| --- | --- |
+| Single portion | round 3 (`test_stale_full_authority…`, `test_stale_partial_authority…`), round 4 (both tests), round 5 `test_evidence_before_authorization…` |
+| Multiple portions | round 5 `test_an_older_portion_waiting_for_reauthorization_keeps_the_case_open` (the reviewer's first case); round 2 `test_a_return_reduces_only_its_own_allocation`; round 3 `test_returned_dues…` |
+| Full and partial payout | full: round 3 full, round 5 multi-portion; partial: round 3 partial (40/60), round 4 (20/30), round 5 single (30 paid, rest declined) |
+| Stale and replacement authorizations, concurrent decisions | round 3 (race: one wins, release audited once), round 4, round 5 multi-portion |
+| Evidence after the authorization / before it | after: every stale case; before: round 5 single portion (reconciled, re-verified, authorization refused, reconciled again, then authorized) |
+| Current and legacy authorizations | current: all tests; legacy: rehearsal below (no repository test can create a pre-025 decision) |
+| Declined cases | round 4 (decline after stale, nothing paid → `declined`), round 5 (decline after 30.00 paid → `paid`, 30.00 owed again), legacy rehearsal |
+| Verification after closure | round 5, both tests: the closed case stays closed and the old decision still cannot pay |
+| History at earlier instants | round 5, both tests: Package A's 020 bridge is asked about every earlier instant again after each later event (late verification, settlement): the answers never change (`True, None, None, False` then `False, True`) |
+| Final settlement and Package A coverage | round 3, round 4 and round 5: Package A's participant contract goes from `null` (case open) to `false` (dues reopened) to **`true`** after a fresh verified payment |
+
+### Legacy rehearsal
+
+On a disposable database built at the step 4 commit (`8c8d771`, migrations through 024 with 030–034), that commit's own finance suite (31 tests) created the old refund cases, including a decision without any reconciliation, paid in part. Then 025–029 were applied:
+
+- **History is unchanged.** `review_open_at` was evaluated for every case at 23 instants before the upgrade and again after 029, and all 23 answers were identical.
+- **The reviewer's second case:** the legacy case read `reauthorization_needed` and open. An independent decline closed it (`paid`, because part had been paid back, and `open = false`). A later verification of the receipt then **kept it closed**, and the old decision's payout was still refused (`unreconciled_funds`). The state and open flag at each of the case's six earlier instants were identical before and after that later verification.
+
+### Migration-history procedure (Supabase CLI **2.122.1**, pinned)
+
+Unchanged, now with **nine** pending files, 021–029. On a disposable database with history 001–020 and 030–034 (25 versions), the default dry run refuses with `DbPushMissingRemoteError` and lists 021–029. `--include-all --dry-run` lists exactly those nine in order, with no seeds and no roles: **check all nine names**. The push applies them, history has **34** versions on both sides, the final dry run is empty, and the complete suite passes (results below).
+
+### Round 5 results (PostgreSQL 16.15 in this workspace; Amine's runs use 17.12)
+
+| Check | Result |
+| --- | --- |
+| Complete backend, fresh replay 001–029, 030–034 | 224 passed |
+| Populated upgrades `--upgrade-from` 13, 19, 20, 30, 31, 32, 33 | 224 passed each, first run on every path |
+| Supabase CLI 2.122.1 history path (history through 034, then `--include-all` 021–029) | 9 files applied, 34 versions, empty final plan, 224 passed |
+| Without 029 | the multi-portion test fails exactly as reported (`paid` with `open = true`). The single-portion test also passes on 028; it guards the evidence-first and decline-after-partial-payout path against future changes |
+| Legacy decisions from before 025, then 025–029 | open flags identical at 23 instants; the declined legacy case stays closed after a later verification, with identical earlier answers |
+| Privileges | `ldc_app_runtime` still executes only `command`; the new helpers belong to `ldc_finance_owner` and are not executable by the runtime |
+| Non-database tests, `ruff check`, `ruff format --check` | 53 passed, clean |
+
+Every earlier correction is kept, and all earlier tests pass unchanged. Test changes in round 5: one new test file with the two tests above, and fixture students 168–169 (verified, not members, used for the real Package A approval). The shared worker timing issue reported in round 4 was reproduced by Amine on unchanged `main` and is tracked separately.
+
+Shared file touched (please confirm, Amine): `backend/tests/run_isolated_postgres.py`, whose inventory now lists 029 after 028. One line.
+
 ## Decisions to confirm with the lead
 
 1. Migration versions `001500` and `001600` were taken as the next numbers after `001400`. Rename them if another module reserved them.
@@ -146,7 +432,7 @@ All routes are under `/api/v1` and use the shared error envelope. Staff routes r
 4. Recorders and allocators may not act on their own payments.
 5. Assessment authority: any active signed actor may call `assess_obligation`, because the amount and owner come from authoritative rows. A and B decide when to call it.
 6. E2 adds `ldc_service.record_payment_verification` (a shared schema) for the `payment.verified` outbox intent, modelled on the identity helper. The recorder may also verify, as in the existing fixture; only payer self-verification is denied. Confirm whether a separate verifier is required.
-7. A/B review of the coverage contract fields and of `unavailable` while refund reviews or corrections are open.
+7. A/B review of the coverage contract fields. Since audit step 3, coverage is `unavailable` only while a refund case is open at the evaluation instant; corrections count through re-verified replacements.
 8. The report filename follows the brief (`013_finance.md`). The team guide names `013E_finance_and_accounting.md`.
 9. E3 migration version `001700`.
 10. E3 permission names (synthetic fixture only): `finance.validate` is from FR-FIN-007; `finance.waive`, `finance.refund_review` and `finance.refund_execute` are proposed. In the fixture the president also holds `finance.waive`, `finance.record` and `finance.refund_execute`, only to prove self-approval is denied.

@@ -29,6 +29,8 @@ REFUND_EXECUTE_PERMISSION = ("finance.refund_execute", "execute", "refund_execut
 BUDGET_PERMISSION = ("finance.budget", "manage", "budget")
 READ_PERMISSION = ("finance.read", "read", "finance_report")
 EXPORT_PERMISSION = ("finance.export", "export", "finance_report")
+# Audit E-A01: dated annual fee editions.
+FEES_PERMISSION = ("finance.fees", "manage", "fee_edition")
 STAFF_PERMISSIONS = frozenset(
     {
         RECORD_PERMISSION,
@@ -41,6 +43,7 @@ STAFF_PERMISSIONS = frozenset(
         BUDGET_PERMISSION,
         READ_PERMISSION,
         EXPORT_PERMISSION,
+        FEES_PERMISSION,
     }
 )
 
@@ -61,6 +64,14 @@ ERRORS = {
     "budget_exceeded": (409, "This goes over a budget limit. An overrun needs a justification and approval."),
     "overrun_unapproved": (409, "Every budget overrun must be approved against the current limit first."),
     "proof_required": (422, "A cleared finance proof document is required."),
+    "duplicate_receipt": (409, "This payment is already recorded. A different cash payment needs a reason."),
+    "verification_changed": (409, "The payment verification changed since submission. Submit it again."),
+    "unreconciled_funds": (
+        409,
+        "Refunds need a current treasury reconciliation; moving money needs an authorized one.",
+    ),
+    "hold_required": (409, "An event debt needs a live seat hold with an open payment window."),
+    "policy_pending": (409, "This step waits for a finance policy that is not approved yet."),
     "invalid_input": (422, "The supplied information is invalid."),
 }
 
