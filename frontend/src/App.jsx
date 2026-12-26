@@ -28,6 +28,7 @@ import AnnouncementsListPage from './pages/board/AnnouncementsList/Announcements
 import AnnouncementFormPage from './pages/board/AnnouncementForm/AnnouncementFormPage';
 import BudgetPage from './pages/board/Budget/BudgetPage';
 import ContactMessagesPage from './pages/board/ContactMessages/ContactMessagesPage';
+import ContentMediaWorkspace from './pages/board/ContentMedia/ContentMediaWorkspace';
 import MemberLayout from './components/MemberLayout/MemberLayout';
 import MemberDashboard from './pages/member/Dashboard/MemberDashboard';
 import MyEventsPage from './pages/member/MyEvents/MyEventsPage';
@@ -117,6 +118,7 @@ const ROUTES = [
   { path: '/bureau/annonces', type: 'board', activePage: 'announcements', breadcrumbTitle: 'Announcements', component: AnnouncementsListPage },
   { path: '/bureau/annonces/nouvelle', type: 'board', activePage: 'announcements', breadcrumbTitle: 'New announcement', component: AnnouncementFormPage },
   { path: '/bureau/annonces/:id/modifier', type: 'board', activePage: 'announcements', breadcrumbTitle: 'Edit announcement', component: AnnouncementFormPage },
+  { path: '/bureau/contenu-media', type: 'board', activePage: 'content', breadcrumbTitle: 'CMS & Médias', component: ContentMediaWorkspace },
   { path: '/bureau/membres', type: 'identity', capabilities: [scopes.accounts, scopes.directory], component: DirectoryPage },
   { path: '/bureau/membres/:id', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
   { path: '/bureau/candidatures', type: 'identity', capabilities: [scopes.membership], component: MembershipReviewPage },

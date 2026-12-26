@@ -12,6 +12,7 @@ reports
 !/reports/
 /reports/*
 !/reports/013A1_A2_authentication_and_student_verification.md
+!/reports/013_cms_media.md
 figma_screenshots_organized
 
 # Runtime data
