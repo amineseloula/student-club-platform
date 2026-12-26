@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 
 from run_isolated_postgres import (
     ACCEPTANCE_FIXTURE,
+    COMMS_FIXTURE,
     CROSS_PACKAGE_FIXTURE,
     DATABASE,
     FOUNDATION_FIXTURES,
@@ -66,6 +67,7 @@ def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
             (31, [LIFECYCLE_FIXTURE]),
             (32, [CROSS_PACKAGE_FIXTURE]),
             (34, [ACCEPTANCE_FIXTURE]),
+            (53, [COMMS_FIXTURE]),
         ]
     steps = []
     for needed, fixtures in groups:
