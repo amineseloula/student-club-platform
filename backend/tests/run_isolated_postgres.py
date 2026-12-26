@@ -67,6 +67,7 @@ def migration_files():
         "20261226005100_comms_preferences_inbox_and_notices.sql",
         "20261226005200_comms_event_reminders.sql",
         "20261226005300_comms_contact_and_correspondence.sql",
+        "20261226005400_comms_dispatch_integration.sql",
     ]
     return files
 

@@ -8,6 +8,7 @@ import signal
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.database import Database
+from app.modules.communications.worker import CommsWorker
 from app.workers.runner import Worker
 
 
@@ -17,8 +18,15 @@ async def main(once: bool, lease_seconds: int) -> None:
         raise SystemExit("A local isolated worker database URL is required")
     db = Database(settings, worker=True)
     worker = Worker(db, lease_seconds=lease_seconds)
+    communications = CommsWorker(db, capture=worker.capture, lease_seconds=lease_seconds, consume_events=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
+
+    async def step():
+        # Give both queues a turn even under sustained load.
+        shared = await worker.step()
+        comms = await communications.step()
+        return comms or shared
 
     def shutdown(*_) -> None:
         loop.call_soon_threadsafe(stop.set)
@@ -27,10 +35,10 @@ async def main(once: bool, lease_seconds: int) -> None:
     try:
         await db.ready()
         if once:
-            result = await worker.step()
+            result = await step()
             print("No due work." if result is None else "A synthetic job was processed.")
         else:
-            await worker.run(stop)
+            await worker.run(stop, step=step)
     except ApiError:
         raise SystemExit("The restricted worker database interface is unavailable") from None
     finally:

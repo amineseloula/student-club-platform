@@ -72,12 +72,14 @@ class CommsWorker:
         capture: CaptureTransport | None = None,
         *,
         lease_seconds: int = 30,
+        consume_events: bool = False,
     ) -> None:
         if not db.worker or not 2 <= lease_seconds <= 300:
             raise ValueError("The communications worker requires its worker runtime group and bounded lease")
         self.db = db
         self.capture = capture if capture is not None else CaptureTransport()
         self.lease_seconds = lease_seconds
+        self.consume_events = consume_events
 
     async def claim(self) -> CommsClaim | None:
         async with self.db.transaction() as conn:
@@ -107,6 +109,23 @@ class CommsWorker:
                 )
             )
 
+    async def _begin_capture(self, claim: CommsClaim) -> bool:
+        async with self.db.transaction() as conn:
+            return bool(
+                await conn.scalar(
+                    text("SELECT ldc_comms_api.begin_capture(CAST(:job AS uuid), CAST(:lease AS uuid))"),
+                    {"job": claim.job_id, "lease": claim.lease_id},
+                )
+            )
+
+    async def _capture(self, message: Message) -> None:
+        try:
+            await self.capture.send(message)
+        except (RetryableDelivery, UncertainDelivery):
+            raise
+        except Exception:
+            raise UncertainDelivery() from None
+
     async def _publish_announcement(self, claim: CommsClaim) -> Result:
         async with self.db.transaction() as conn:
             outcome = await conn.scalar(
@@ -129,9 +148,11 @@ class CommsWorker:
         if not delivery.eligible or delivery.delivery_id != claim.delivery_id:
             return "suppressed"
         if delivery.channel == "email":
+            if not await self._begin_capture(claim):
+                return "suppressed"
             # Synthetic in-memory capture only. No addresses, credentials, SMTP, or network.
             text_body = str(delivery.content.get("text") or "A synthetic LDC notification is ready.")
-            await self.capture.send(Message(delivery.delivery_id, delivery.language, text_body))
+            await self._capture(Message(delivery.delivery_id, delivery.language, text_body))
         return "succeeded"
 
     async def _deliver_reply(self, claim: CommsClaim) -> Result:
@@ -145,11 +166,19 @@ class CommsWorker:
         payload = ReplyAttemptPayload.model_validate(raw)
         if payload.attempt_id != claim.attempt_id:
             return "suppressed"
+        if not await self._begin_capture(claim):
+            return "suppressed"
         # Synthetic capture keyed by attempt UUID. No outbound email sent.
-        await self.capture.send(Message(payload.attempt_id, "en", payload.message))
+        await self._capture(Message(payload.attempt_id, "en", payload.message))
         return "succeeded"
 
     async def step(self) -> CommsStep | None:
+        if self.consume_events:
+            try:
+                async with self.db.transaction() as conn:
+                    await conn.scalar(text("SELECT ldc_comms_api.consume_producer_events()"))
+            except ApiError:
+                logger.warning("comms_producer_queue_unavailable")
         claim = await self.claim()
         if claim is None:
             return None

@@ -79,6 +79,7 @@ class AnnouncementRevise(BaseModel):
     editorial_title: str | None = Field(default=None, min_length=1, max_length=200)
     pinned: bool | None = None
     translations: list[TranslationInput] | None = Field(default=None, max_length=3)
+    replace_translations: bool = False
     criteria: list[AudienceCriterionInput] | None = Field(default=None, max_length=16)
     attachments: list[UUID] | None = Field(default=None, max_length=10)
 
@@ -342,6 +343,13 @@ class StaffConversationSummary(BaseModel):
     my_unread_count: int = 0
 
 
+class TransportAttemptOut(BaseModel):
+    number: int
+    started_at: datetime
+    finished_at: datetime | None = None
+    outcome: str
+
+
 class CorrespondenceAttemptOut(BaseModel):
     attempt_id: UUID
     attempt_time: datetime
@@ -349,6 +357,9 @@ class CorrespondenceAttemptOut(BaseModel):
     outcome: str
     provider_namespace: str | None = None
     external_message_ref: str | None = None
+    resolved_at: datetime | None = None
+    resolution_note: str | None = None
+    transport_attempts: list[TransportAttemptOut] = Field(default_factory=list)
 
 
 class CorrespondenceItemOut(BaseModel):
@@ -407,6 +418,7 @@ class InboundEvidenceCreate(BaseModel):
     provider_namespace: str = Field(min_length=1, max_length=128)
     external_message_ref: str = Field(min_length=1, max_length=256)
     in_reply_to_ref: str | None = Field(default=None, max_length=256)
+    conversation_id: UUID | None = None
     correlation_evidence: str = Field(default="", max_length=512)
     external_correspondent: str | None = Field(default=None, max_length=254)
     message: str = Field(min_length=1, max_length=4000)
@@ -418,6 +430,9 @@ class ManualReviewItem(BaseModel):
     provider_namespace: str | None = None
     external_message_ref: str | None = None
     correlation_evidence: str | None = None
+    message: str | None = None
+    in_reply_to_ref: str | None = None
+    conversation_id: UUID | None = None
     outcome: str
 
 
@@ -429,6 +444,6 @@ class ManualReviewResolve(BaseModel):
 
     @model_validator(mode="after")
     def require_target_when_attaching(self) -> "ManualReviewResolve":
-        if self.resolution == "attach" and (self.conversation_id is None or not self.message):
-            raise ValueError("Attaching requires a target conversation and message")
+        if self.resolution == "attach" and self.conversation_id is None:
+            raise ValueError("Attaching requires a target conversation")
         return self
