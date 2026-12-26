@@ -134,7 +134,15 @@ class CommsWorker:
                 ),
                 {"job": claim.job_id, "lease": claim.lease_id},
             )
-        return "succeeded" if outcome == "succeeded" else "suppressed"
+            result: Result = "succeeded" if outcome == "succeeded" else "suppressed"
+            # Publication and its operation receipt commit together. A lost lease rolls back both.
+            finished = await conn.scalar(
+                text("SELECT ldc_comms_api.finish_job(CAST(:job AS uuid), CAST(:lease AS uuid), :result, 0)"),
+                {"job": claim.job_id, "lease": claim.lease_id, "result": result},
+            )
+            if not finished:
+                raise RetryableDelivery()
+        return result
 
     async def _deliver_notice(self, claim: CommsClaim) -> Result:
         async with self.db.transaction() as conn:
@@ -187,6 +195,7 @@ class CommsWorker:
             async with asyncio.timeout(self.lease_seconds - 1):
                 if claim.kind == "announcement.publish.synthetic.v1":
                     result = await self._publish_announcement(claim)
+                    return CommsStep(claim.kind, result, False)
                 elif claim.kind in ("notification.comms.synthetic.v1", "reminder.synthetic.v1"):
                     result = await self._deliver_notice(claim)
                 elif claim.kind == "comms.reply.synthetic.v1":
@@ -195,7 +204,9 @@ class CommsWorker:
                     result = "terminal"
         except RetryableDelivery:
             result = "transient"
-        except (TimeoutError, UncertainDelivery):
+        except TimeoutError:
+            result = "transient" if claim.kind == "announcement.publish.synthetic.v1" else "uncertain"
+        except UncertainDelivery:
             result = "uncertain"
         except ApiError:
             result = "transient"

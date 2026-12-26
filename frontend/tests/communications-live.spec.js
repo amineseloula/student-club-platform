@@ -55,13 +55,46 @@ test.describe('Package C against the local FastAPI API and PostgreSQL', () => {
     await staff.page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(staff.page.getByText('A durable synthetic reply')).toBeVisible();
     await expect(async () => {
-      await staff.page.getByRole('button', { name: 'Try again', exact: true }).click();
+      await staff.page.getByRole('button', { name: 'Refresh conversation', exact: true }).click();
       await expect(staff.page.getByText('Delivered', { exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
     await staff.page.reload();
     await expect(staff.page.getByText('A durable synthetic reply')).toBeVisible();
+    await expect(staff.page.getByText('1. Completed')).toBeVisible();
     await guest.close();
     await staff.context.close();
+  });
+
+  test('staff resolves synthetic inbound evidence and can review the persisted decision', async ({ browser, request }) => {
+    const conversation = fixtureId(93001);
+    const replyRef = 'synthetic-unmatched-reply';
+    const sender = 'reviewer-fixture@example.invalid';
+    const token = JSON.parse(process.env.LDC_A7_SESSIONS)[504];
+    const queued = await request.post(process.env.LDC_A7_LIVE_API + '/api/v1/staff/contact-conversations/inbound-evidence', {
+      headers: { Authorization: 'Bearer ' + token },
+      data: {
+        provider_namespace: 'synthetic.capture.invalid', external_message_ref: 'review-browser-message',
+        in_reply_to_ref: replyRef, external_correspondent: sender, message: 'Fixture inbound evidence',
+      },
+    });
+    expect(queued.ok()).toBeTruthy();
+    expect((await queued.json()).outcome).toBe('pending_manual_review');
+    const { page, context } = await signedIn(browser, 504, '/bureau/messages/revision');
+    const evidence = page.getByRole('listitem').filter({ hasText: 'review-browser-message' });
+    await expect(evidence.getByText(sender)).toBeVisible();
+    await expect(evidence.getByText(replyRef)).toBeVisible();
+    await expect(evidence.getByText('synthetic.capture.invalid')).toBeVisible();
+    await evidence.getByLabel('Conversation reference').fill(conversation);
+    await evidence.getByLabel('Resolution note').fill('Matched by the fixture reviewer');
+    await evidence.getByRole('button', { name: 'Attach to conversation' }).click();
+    await expect(evidence).toHaveCount(0);
+    await page.goto('/#/bureau/messages/' + conversation);
+    await page.reload();
+    const record = page.getByRole('listitem').filter({ hasText: 'Fixture inbound evidence' });
+    await expect(record.getByText(sender)).toBeVisible();
+    await expect(record.getByText(/Matched by the fixture reviewer/)).toContainText(/Reviewed by [a-f0-9-]{36}/);
+    await expect(record.getByText('Received after review')).toBeVisible();
+    await context.close();
   });
 
   test('publishes multiple translations and audiences with mobile RTL and saved notification state', async ({ browser }) => {
@@ -85,7 +118,17 @@ test.describe('Package C against the local FastAPI API and PostgreSQL', () => {
     await staff.page.getByLabel('Role names, separated by commas').fill('editor,treasurer');
     await staff.page.getByLabel('Attachment UUIDs, separated by commas').fill(fixtureId(50401));
     await staff.page.getByRole('button', { name: 'Save', exact: true }).click();
-    const edition = staff.page.getByRole('listitem').filter({ has: staff.page.getByRole('heading', { name: 'Browser editor edition' }) });
+    const focused = staff.page.getByRole('listitem').filter({ has: staff.page.getByRole('heading', { name: 'Browser editor edition' }) });
+    await expect(focused).toBeFocused();
+    await focused.getByRole('link', { name: 'Edit', exact: true }).click();
+    await staff.page.getByRole('group', { name: 'English', exact: true }).locator('textarea').fill('Updated English edition');
+    await staff.page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(staff.page).toHaveURL(/\/bureau\/annonces\/edition\//);
+    const savedId = new URL(staff.page.url()).hash.split('/').at(-1);
+    const edition = focused.filter({ has: staff.page.locator('a[href$="/' + savedId + '/modifier"]') });
+    await expect(edition).toBeFocused();
+    await expect(focused.filter({ hasText: 'Archived' })).toHaveCount(1);
+    await staff.page.reload();
     await edition.getByRole('button', { name: 'Publish now' }).click();
     await expect(edition.getByText(/Published/)).toBeVisible();
 
@@ -93,6 +136,7 @@ test.describe('Package C against the local FastAPI API and PostgreSQL', () => {
     const publicPage = await mobile.newPage();
     await publicPage.goto('/#/annonces');
     await publicPage.getByRole('link', { name: 'Browser announcement' }).click();
+    await expect(publicPage.getByText('Updated English edition')).toBeVisible();
     const attachment = publicPage.waitForEvent('download');
     await publicPage.getByRole('button', { name: 'Download attachment 1' }).click();
     const download = await attachment;

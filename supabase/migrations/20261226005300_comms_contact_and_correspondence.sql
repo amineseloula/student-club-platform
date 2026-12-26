@@ -37,10 +37,17 @@ SET legacy_handling_stage = handling_stage, handling_stage = 'open'
 WHERE handling_stage NOT IN ('open', 'in_progress', 'awaiting_reply', 'resolved', 'closed');
 ALTER TABLE ldc_comms.contact_conversation
     ADD CONSTRAINT ck_c13_stage CHECK (handling_stage IN ('open', 'in_progress', 'awaiting_reply', 'resolved', 'closed'));
+-- Retain all prior evidence verbatim, including labels outside the new vocabulary.
+ALTER TABLE ldc_comms.correspondence_attempt
+    ADD COLUMN legacy_outcome text, ADD COLUMN legacy_direction text;
+UPDATE ldc_comms.correspondence_attempt SET legacy_outcome = outcome, legacy_direction = direction;
+UPDATE ldc_comms.correspondence_attempt SET outcome = 'uncertain'
+WHERE outcome NOT IN ('queued','delivered','transient','failed','uncertain','matched',
+                      'pending_manual_review','resolved_manual','dismissed');
 ALTER TABLE ldc_comms.correspondence_item
     ADD CONSTRAINT ck_c14_direction CHECK (direction IN ('inbound', 'outbound'));
 ALTER TABLE ldc_comms.correspondence_attempt
-    ADD CONSTRAINT ck_c16_direction CHECK (direction IN ('inbound', 'outbound'));
+    ADD CONSTRAINT ck_c16_direction CHECK (legacy_direction IS NOT NULL OR direction IN ('inbound', 'outbound'));
 ALTER TABLE ldc_comms.correspondence_attempt
     ADD COLUMN job_id uuid REFERENCES ldc_ops.background_job(job_id),
     ADD COLUMN inbound_message text,
@@ -58,7 +65,8 @@ ALTER TABLE ldc_comms.correspondence_attempt
 -- Unique external provider reference when present prevents duplicate inbound replay.
 CREATE UNIQUE INDEX uk_comms_attempt_provider_ref
     ON ldc_comms.correspondence_attempt (provider_namespace, external_message_ref)
-    WHERE provider_namespace IS NOT NULL AND external_message_ref IS NOT NULL;
+    WHERE direction = 'inbound' AND legacy_outcome IS NULL
+      AND provider_namespace IS NOT NULL AND external_message_ref IS NOT NULL;
 
 SET LOCAL ROLE ldc_comms_owner;
 
@@ -382,10 +390,11 @@ BEGIN
         -- Duplicate external message ref is safely rejected/deduplicated.
         IF EXISTS (
             SELECT 1 FROM ldc_comms.correspondence_attempt
-            WHERE provider_namespace = v_namespace AND external_message_ref = v_ext_ref
+            WHERE direction = 'inbound' AND provider_namespace = v_namespace AND external_message_ref = v_ext_ref
         ) THEN
-            SELECT * INTO STRICT v_attempt FROM ldc_comms.correspondence_attempt
-            WHERE provider_namespace = v_namespace AND external_message_ref = v_ext_ref;
+            SELECT * INTO v_attempt FROM ldc_comms.correspondence_attempt
+            WHERE direction = 'inbound' AND provider_namespace = v_namespace AND external_message_ref = v_ext_ref
+            ORDER BY attempt_time, correspondence_attempt_id LIMIT 1;
             RETURN jsonb_build_object(
                 'attempt_id', v_attempt.correspondence_attempt_id,
                 'outcome', v_attempt.outcome,

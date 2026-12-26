@@ -161,6 +161,7 @@ class ReadStateResult(BaseModel):
 
 
 class StaffAnnouncementItem(BaseModel):
+    revision_number: int
     announcement_id: UUID
     editorial_title: str
     created_at: datetime
@@ -276,10 +277,12 @@ class ProducerNoticeRequest(BaseModel):
     source_kind: ProducerSourceKind
     source_id: UUID
     channels: list[Channel] = Field(default_factory=lambda: ["in_app", "email"], min_length=1, max_length=2)
+    registration_revision: str | None = Field(default=None, max_length=160)
     occurrence_suffix: str | None = Field(default=None, max_length=64)
 
 
 class ProducerNoticeResult(BaseModel):
+    registration_revision: str | None = None
     notification_id: UUID
     outcome: str
     replayed: bool
@@ -294,8 +297,8 @@ class ReminderRulesConfigure(BaseModel):
     @field_validator("offsets_seconds")
     @classmethod
     def check_offsets(cls, values: list[int] | None) -> list[int] | None:
-        if values is not None and any(v < 0 or v > 2_592_000 for v in values):
-            raise ValueError("Reminder offsets must be between 0 and 30 days")
+        if values is not None and any(v <= 0 or v > 2_592_000 for v in values):
+            raise ValueError("Reminder offsets must be positive and at most 30 days")
         return values
 
 
@@ -351,9 +354,11 @@ class TransportAttemptOut(BaseModel):
 
 
 class CorrespondenceAttemptOut(BaseModel):
+    legacy_outcome: str | None = None
+    resolver_actor_id: UUID | None = None
     attempt_id: UUID
     attempt_time: datetime
-    direction: Literal["inbound", "outbound"]
+    direction: str
     outcome: str
     provider_namespace: str | None = None
     external_message_ref: str | None = None
@@ -363,6 +368,7 @@ class CorrespondenceAttemptOut(BaseModel):
 
 
 class CorrespondenceItemOut(BaseModel):
+    external_correspondent: str | None = None
     item_id: UUID
     direction: Literal["inbound", "outbound"]
     message: str
@@ -425,6 +431,7 @@ class InboundEvidenceCreate(BaseModel):
 
 
 class ManualReviewItem(BaseModel):
+    sender: str | None = None
     attempt_id: UUID
     attempt_time: datetime
     provider_namespace: str | None = None
