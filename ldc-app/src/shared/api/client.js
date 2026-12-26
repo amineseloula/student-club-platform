@@ -58,9 +58,9 @@ export async function request(path, { method = "GET", body, params, signal, blob
     let data = null;
     try { data = await res.json(); } catch { /* no JSON body */ }
     if (res.status === 401 && onUnauthorized && !path.startsWith("/auth/login")) onUnauthorized();
-    throw new ApiError(data?.message ?? "Une erreur est survenue.", {
+    throw new ApiError(data?.error?.message ?? data?.message ?? "Une erreur est survenue.", {
       status: res.status,
-      code: data?.code ?? null,
+      code: data?.error?.code ?? data?.code ?? null,
       fields: data?.fields ?? null,
     });
   }

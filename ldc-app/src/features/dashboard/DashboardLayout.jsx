@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Bell, ChevronRight, LogOut, User } from "lucide-react";
+import { ChevronRight, LogOut, User } from "lucide-react";
 import { MEMBER_ITEM, NAV, navFor } from "./nav.js";
 import { useAuth } from "../../shared/auth/AuthContext.jsx";
 import { CURRENT_MANDATE, ROLES } from "../../shared/config.js";
 import { initials } from "../../shared/utils/format.js";
 import Logo from "../../shared/components/Logo.jsx";
+import NotificationBell from "../communications/components/NotificationBell.jsx";
 import "./dashboard.css";
 
 export default function DashboardLayout() {
@@ -93,28 +94,15 @@ export default function DashboardLayout() {
 
           <div className="dash__tools">
             <span className="pill">{ROLES[user.role]}</span>
-            <div className="notification-menu" ref={notificationsRef}>
-              <button
-                type="button"
-                className="bell"
-                aria-label="Notifications"
-                aria-haspopup="dialog"
-                aria-expanded={notificationsOpen}
-                onClick={() => {
-                  setNotificationsOpen((open) => !open);
-                  setAccountMenuOpen(false);
-                }}
-              >
-                <Bell size={20} />
-              </button>
-              {notificationsOpen && (
-                <section className="notification-menu__panel" role="dialog" aria-label="Notifications">
-                  <strong>Notifications</strong>
-                  <p>Aucune nouvelle notification.</p>
-                  <small>Les alertes du club apparaîtront ici lorsqu’elles seront connectées au système.</small>
-                </section>
-              )}
-            </div>
+            <NotificationBell
+              open={notificationsOpen}
+              containerRef={notificationsRef}
+              onClose={() => setNotificationsOpen(false)}
+              onToggle={() => {
+                setNotificationsOpen((open) => !open);
+                setAccountMenuOpen(false);
+              }}
+            />
             <div className="account-menu" ref={accountMenuRef}>
               <button
                 type="button"
