@@ -149,7 +149,9 @@ INSERT INTO ldc_comms.notification_template_edition (
     (pg_temp.cid(50208), 'event.waitlist_promotion.v1', true, now() - interval '10 days',
      'Essential waitlist promotion notice.'),
     (pg_temp.cid(50209), 'event.reminder.v1', false, now() - interval '10 days',
-     'Optional event reminder (24h and 1h defaults).')
+     'Optional event reminder (24h and 1h defaults).'),
+    (pg_temp.cid(50210), 'site.announcement.v1', false, now() - interval '10 days',
+     'Optional announcement publication.')
 ON CONFLICT DO NOTHING;
 
 -- 3. Synthetic WP-B event, schedule, admission policy & registrations (read-only stubs for C tests).
@@ -223,3 +225,24 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION comms_test.set_recipient_revoked(boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION comms_test.set_recipient_revoked(boolean) TO ldc_fixture_test;
+
+CREATE FUNCTION comms_test.historical_stage() RETURNS text
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT legacy_handling_stage FROM ldc_comms.contact_conversation
+    WHERE contact_conversation_id = '00000000-0000-4000-8000-000000092001';
+$$;
+CREATE FUNCTION comms_test.advance_schedule(p_seconds integer) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    UPDATE ldc_event.event_schedule SET start = start + make_interval(secs => p_seconds),
+        finish = finish + make_interval(secs => p_seconds)
+    WHERE event_schedule_id = '00000000-0000-4000-8000-000000050302';
+$$;
+CREATE FUNCTION comms_test.set_schedule_start(p_start timestamptz) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    UPDATE ldc_event.event_schedule SET start = p_start, finish = p_start + interval '4 hours'
+    WHERE event_schedule_id = '00000000-0000-4000-8000-000000050302';
+$$;
+REVOKE ALL ON FUNCTION comms_test.historical_stage(), comms_test.advance_schedule(integer),
+    comms_test.set_schedule_start(timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION comms_test.historical_stage(), comms_test.advance_schedule(integer),
+    comms_test.set_schedule_start(timestamptz) TO ldc_fixture_test;

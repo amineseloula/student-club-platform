@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.errors import ApiError, forbidden
@@ -95,7 +95,20 @@ def comms_service(
 
 
 Service = Annotated[CommunicationsService, Depends(comms_service)]
-Window = Annotated[PageWindow, Query()]
+
+
+class AnnouncementWindow(PageWindow):
+    locale: Language = "en"
+    unread_only: bool = False
+
+
+class NotificationWindow(PageWindow):
+    locale: Language | None = None
+    unread_only: bool = False
+
+
+class ConversationWindow(PageWindow):
+    stage: HandlingStage | None = None
 
 
 def _requires_any(*permissions: tuple[str, str, str]):
@@ -122,23 +135,21 @@ def _page_result(items: list[dict], window: PageWindow, ts_field: str, id_field:
 @router.get("/announcements", response_model=Page[AnnouncementSummary])
 async def list_announcements(
     request: Request,
-    window: Window,
+    window: Annotated[AnnouncementWindow, Query()],
     conn: AnonConnection,
     identity: OptionalIdentity,
-    locale: Language = "en",
-    unread_only: bool = False,
 ):
     svc = CommunicationsService(request.app.state.database, conn, request.state.request_id, identity)
     if identity is None:
         items = await svc.public_announcements(
-            locale=locale, before=window.before, before_id=window.before_id, limit=window.limit
+            locale=window.locale, before=window.before, before_id=window.before_id, limit=window.limit
         )
     else:
         items = await svc.announcement(
             "list_feed",
             {
-                "locale": locale,
-                "unread_only": unread_only,
+                "locale": window.locale,
+                "unread_only": window.unread_only,
                 "limit": window.limit,
                 "before": window.before.isoformat() if window.before else None,
                 "before_id": str(window.before_id) if window.before_id else None,
@@ -168,6 +179,34 @@ async def get_announcement_detail(
 async def check_announcement_attachment(edition_id: UUID, asset_id: UUID, service: Service):
     return await service.announcement(
         "check_attachment", {"edition_id": str(edition_id), "asset_id": str(asset_id)}
+    )
+
+
+@router.get("/announcements/{edition_id}/attachments/{asset_id}/content", response_class=Response)
+async def download_announcement_attachment(
+    edition_id: UUID, asset_id: UUID, request: Request, conn: AnonConnection, identity: OptionalIdentity
+):
+    svc = CommunicationsService(request.app.state.database, conn, request.state.request_id, identity)
+    if identity is None:
+        edition = await svc.public_announcement_detail(edition_id, locale="en")
+        if str(asset_id) not in edition["attachments"]:
+            raise ApiError(404, "not_found", "The requested attachment is unavailable.")
+    else:
+        await svc.announcement("check_attachment", {"edition_id": str(edition_id), "asset_id": str(asset_id)})
+    files = request.app.state.announcement_files
+    asset = files.fetch_authorized(asset_id) if files else None
+    if asset is None:
+        raise ApiError(404, "not_found", "The requested attachment is unavailable.")
+    content, media_type = asset
+    extension = "pdf" if media_type == "application/pdf" else "png"
+    return Response(
+        content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="announcement-{asset_id}.{extension}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -293,10 +332,8 @@ async def put_my_preferences(body: PreferencesUpdate, service: Service):
 
 @router.get("/me/notifications", response_model=NotificationPage)
 async def list_my_notifications(
-    window: Window,
+    window: Annotated[NotificationWindow, Query()],
     service: Service,
-    unread_only: bool = False,
-    locale: Language | None = None,
 ):
     res = await service.notifications(
         "list",
@@ -304,8 +341,8 @@ async def list_my_notifications(
             "limit": window.limit,
             "before": window.before.isoformat() if window.before else None,
             "before_id": str(window.before_id) if window.before_id else None,
-            "unread_only": unread_only,
-            "locale": locale,
+            "unread_only": window.unread_only,
+            "locale": window.locale,
         },
     )
     page = _page_result(res["items"], window, "created_at", "notification_id")
@@ -411,15 +448,14 @@ async def submit_contact_inquiry(request: Request, body: ContactInquiryCreate, c
 
 @router.get("/staff/contact-conversations", response_model=Page[StaffConversationSummary])
 async def list_contact_conversations(
-    window: Window,
+    window: Annotated[ConversationWindow, Query()],
     service: Service,
     _actor: Annotated[Actor, Depends(_requires_any(INBOX_READ_PERMISSION))],
-    stage: HandlingStage | None = None,
 ):
     items = await service.contact(
         "list",
         {
-            "stage": stage,
+            "stage": window.stage,
             "limit": window.limit,
             "before": window.before.isoformat() if window.before else None,
             "before_id": str(window.before_id) if window.before_id else None,

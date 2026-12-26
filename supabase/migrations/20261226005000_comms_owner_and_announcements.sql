@@ -531,11 +531,7 @@ DECLARE
     v_criteria_count integer;
     v_translation_count integer;
     v_hist uuid;
-    v_crit record;
-    v_match record;
-    v_snap uuid;
     v_recipient_count integer := 0;
-    v_grant_id uuid;
     v_intent uuid;
     v_prior_pub uuid;
 BEGIN
@@ -546,6 +542,9 @@ BEGIN
     SELECT * INTO v_edition FROM ldc_comms.announcement_edition WHERE announcement_edition_id = p_edition FOR UPDATE;
     IF NOT FOUND THEN PERFORM ldc_comms_api.raise_err('not_found'); END IF;
     IF v_edition.release_stage NOT IN ('draft', 'scheduled') THEN
+        PERFORM ldc_comms_api.raise_err('edition_immutable');
+    END IF;
+    IF v_edition.release_stage = 'scheduled' AND (p_reason <> 'scheduled_publish' OR v_edition.scheduled_for > v_now) THEN
         PERFORM ldc_comms_api.raise_err('edition_immutable');
     END IF;
 
@@ -584,123 +583,68 @@ BEGIN
         PERFORM ldc_comms_api.raise_err('attachment_not_cleared');
     END IF;
 
-    -- Build deduplicated snapshot and preserve ALL matching criteria + grant/registration evidence.
-    FOR v_crit IN
-        SELECT c.audience_criterion_id, c.audience_kind
+    -- Resolve all grounds in one statement snapshot. Each evidence row refers to
+    -- the same release-time view of identity and confirmed participation.
+    WITH identity_criteria AS MATERIALIZED (
+        SELECT audience_criterion_id, audience_kind, criterion_order
+        FROM ldc_comms.audience_criterion
+        WHERE announcement_edition_id = p_edition AND audience_kind IN ('verified_student', 'active_member')
+    ), grounds AS MATERIALIZED (
+        SELECT c.audience_criterion_id, c.audience_kind::text AS kind, c.criterion_order,
+               m.person_id, NULL::uuid AS role_grant_id, NULL::uuid AS event_registration_id
+        FROM identity_criteria c
+        CROSS JOIN LATERAL ldc_access.announcement_identity_matches_v1(
+            c.audience_kind = 'verified_student', c.audience_kind = 'active_member', ARRAY[]::text[], NULL
+        ) m
+        WHERE ((c.audience_kind = 'verified_student' AND m.verified_match)
+            OR (c.audience_kind = 'active_member' AND m.active_member_match))
+        UNION ALL
+        SELECT c.audience_criterion_id, c.audience_kind::text, c.criterion_order,
+               m.person_id, rg.role_grant_id, NULL::uuid
         FROM ldc_comms.audience_criterion c
-        WHERE c.announcement_edition_id = p_edition
-        ORDER BY c.criterion_order
-    LOOP
-        IF v_crit.audience_kind = 'verified_student' THEN
-            FOR v_match IN
-                SELECT m.person_id FROM ldc_access.announcement_identity_matches_v1(true, false, ARRAY[]::text[], NULL) m
-                WHERE m.verified_match
-            LOOP
-                INSERT INTO ldc_comms.recipient_snapshot(recipient_snapshot_id, captured_at, selection_basis, announcement_edition_id, person_id)
-                VALUES (gen_random_uuid(), v_now, 'verified_student', p_edition, v_match.person_id)
-                ON CONFLICT (announcement_edition_id, person_id) DO NOTHING
-                RETURNING recipient_snapshot_id INTO v_snap;
-                IF v_snap IS NULL THEN
-                    SELECT recipient_snapshot_id INTO STRICT v_snap FROM ldc_comms.recipient_snapshot
-                    WHERE announcement_edition_id = p_edition AND person_id = v_match.person_id;
-                ELSE
-                    v_recipient_count := v_recipient_count + 1;
-                END IF;
-                INSERT INTO ldc_comms.recipient_match(recipient_snapshot_id, audience_criterion_id)
-                VALUES (v_snap, v_crit.audience_criterion_id)
-                ON CONFLICT DO NOTHING;
-            END LOOP;
-
-        ELSIF v_crit.audience_kind = 'active_member' THEN
-            FOR v_match IN
-                SELECT m.person_id FROM ldc_access.announcement_identity_matches_v1(false, true, ARRAY[]::text[], NULL) m
-                WHERE m.active_member_match
-            LOOP
-                INSERT INTO ldc_comms.recipient_snapshot(recipient_snapshot_id, captured_at, selection_basis, announcement_edition_id, person_id)
-                VALUES (gen_random_uuid(), v_now, 'active_member', p_edition, v_match.person_id)
-                ON CONFLICT (announcement_edition_id, person_id) DO NOTHING
-                RETURNING recipient_snapshot_id INTO v_snap;
-                IF v_snap IS NULL THEN
-                    SELECT recipient_snapshot_id INTO STRICT v_snap FROM ldc_comms.recipient_snapshot
-                    WHERE announcement_edition_id = p_edition AND person_id = v_match.person_id;
-                ELSE
-                    v_recipient_count := v_recipient_count + 1;
-                END IF;
-                INSERT INTO ldc_comms.recipient_match(recipient_snapshot_id, audience_criterion_id)
-                VALUES (v_snap, v_crit.audience_criterion_id)
-                ON CONFLICT DO NOTHING;
-            END LOOP;
-
-        ELSIF v_crit.audience_kind = 'role' THEN
-            FOR v_match IN
-                SELECT m.person_id, m.role_matches
-                FROM ldc_comms.audience_role ar
-                CROSS JOIN LATERAL ldc_access.announcement_identity_matches_v1(false, false, ARRAY[ar.role_id], NULL) m
-                WHERE ar.audience_criterion_id = v_crit.audience_criterion_id
-                  AND cardinality(m.role_matches) > 0
-            LOOP
-                INSERT INTO ldc_comms.recipient_snapshot(recipient_snapshot_id, captured_at, selection_basis, announcement_edition_id, person_id)
-                VALUES (gen_random_uuid(), v_now, 'role', p_edition, v_match.person_id)
-                ON CONFLICT (announcement_edition_id, person_id) DO NOTHING
-                RETURNING recipient_snapshot_id INTO v_snap;
-                IF v_snap IS NULL THEN
-                    SELECT recipient_snapshot_id INTO STRICT v_snap FROM ldc_comms.recipient_snapshot
-                    WHERE announcement_edition_id = p_edition AND person_id = v_match.person_id;
-                ELSE
-                    v_recipient_count := v_recipient_count + 1;
-                END IF;
-                INSERT INTO ldc_comms.recipient_match(recipient_snapshot_id, audience_criterion_id)
-                VALUES (v_snap, v_crit.audience_criterion_id)
-                ON CONFLICT DO NOTHING;
-
-                -- Resolve actual effective role_grant_id rows (fk_rc12_2). Never fabricate UUIDs.
-                FOR v_grant_id IN
-                    SELECT rg.role_grant_id
-                    FROM ldc_identity.role_grant rg
-                    WHERE rg.person_id = v_match.person_id
-                      AND rg.role_id = ANY (v_match.role_matches)
-                      AND rg.granted_at <= v_now
-                      AND rg.starts_at <= v_now
-                      AND rg.revoked_at IS NULL
-                      AND (rg.ends_at IS NULL OR v_now < rg.ends_at)
-                LOOP
-                    INSERT INTO ldc_comms.recipient_role_match(recipient_snapshot_id, role_grant_id, audience_criterion_id)
-                    VALUES (v_snap, v_grant_id, v_crit.audience_criterion_id)
-                    ON CONFLICT DO NOTHING;
-                END LOOP;
-            END LOOP;
-
-        ELSIF v_crit.audience_kind = 'event_participants' THEN
-            FOR v_match IN
-                SELECT er.event_registration_id, si.person_id
-                FROM ldc_comms.audience_event ae
-                JOIN ldc_event.event_registration er ON er.event_id = ae.event_id
-                JOIN ldc_identity.student_identity si ON si.student_identity_id = er.student_identity_id
-                WHERE ae.audience_criterion_id = v_crit.audience_criterion_id
-                  AND er.registration_standing = 'confirmed'
-                  AND er.confirmed_at IS NOT NULL
-                  AND er.cancelled_at IS NULL
-                  AND ldc_access.announcement_recipient_available_v1(si.person_id) IS TRUE
-            LOOP
-                INSERT INTO ldc_comms.recipient_snapshot(recipient_snapshot_id, captured_at, selection_basis, announcement_edition_id, person_id)
-                VALUES (gen_random_uuid(), v_now, 'event_participants', p_edition, v_match.person_id)
-                ON CONFLICT (announcement_edition_id, person_id) DO NOTHING
-                RETURNING recipient_snapshot_id INTO v_snap;
-                IF v_snap IS NULL THEN
-                    SELECT recipient_snapshot_id INTO STRICT v_snap FROM ldc_comms.recipient_snapshot
-                    WHERE announcement_edition_id = p_edition AND person_id = v_match.person_id;
-                ELSE
-                    v_recipient_count := v_recipient_count + 1;
-                END IF;
-                INSERT INTO ldc_comms.recipient_match(recipient_snapshot_id, audience_criterion_id)
-                VALUES (v_snap, v_crit.audience_criterion_id)
-                ON CONFLICT DO NOTHING;
-                INSERT INTO ldc_comms.recipient_event_match(recipient_snapshot_id, event_registration_id, audience_criterion_id)
-                VALUES (v_snap, v_match.event_registration_id, v_crit.audience_criterion_id)
-                ON CONFLICT DO NOTHING;
-            END LOOP;
-        END IF;
-    END LOOP;
+        JOIN ldc_comms.audience_role ar USING (audience_criterion_id)
+        CROSS JOIN LATERAL ldc_access.announcement_identity_matches_v1(false, false, ARRAY[ar.role_id], NULL) m
+        JOIN ldc_identity.role_grant rg ON rg.person_id = m.person_id AND rg.role_id = ANY(m.role_matches)
+        WHERE c.announcement_edition_id = p_edition AND c.audience_kind = 'role'
+          AND rg.granted_at <= v_now AND rg.starts_at <= v_now AND rg.revoked_at IS NULL
+          AND (rg.ends_at IS NULL OR v_now < rg.ends_at)
+        UNION ALL
+        SELECT c.audience_criterion_id, c.audience_kind::text, c.criterion_order,
+               si.person_id, NULL::uuid, er.event_registration_id
+        FROM ldc_comms.audience_criterion c
+        JOIN ldc_comms.audience_event ae USING (audience_criterion_id)
+        JOIN ldc_event.event_registration er ON er.event_id = ae.event_id
+        JOIN ldc_identity.student_identity si USING (student_identity_id)
+        WHERE c.announcement_edition_id = p_edition AND c.audience_kind = 'event_participants'
+          AND er.registration_standing = 'confirmed' AND er.confirmed_at IS NOT NULL AND er.cancelled_at IS NULL
+          AND ldc_access.announcement_recipient_available_v1(si.person_id)
+    ), recipients AS (
+        INSERT INTO ldc_comms.recipient_snapshot(
+            recipient_snapshot_id, captured_at, selection_basis, announcement_edition_id, person_id
+        )
+        SELECT DISTINCT ON (person_id) gen_random_uuid(), v_now, kind, p_edition, person_id
+        FROM grounds ORDER BY person_id, criterion_order
+        RETURNING recipient_snapshot_id, person_id
+    ), matches AS (
+        INSERT INTO ldc_comms.recipient_match(recipient_snapshot_id, audience_criterion_id)
+        SELECT DISTINCT r.recipient_snapshot_id, g.audience_criterion_id
+        FROM recipients r JOIN grounds g USING (person_id) RETURNING *
+    ), role_matches AS (
+        INSERT INTO ldc_comms.recipient_role_match(recipient_snapshot_id, role_grant_id, audience_criterion_id)
+        SELECT DISTINCT r.recipient_snapshot_id, g.role_grant_id, g.audience_criterion_id
+        FROM recipients r JOIN grounds g USING (person_id)
+        JOIN matches m ON m.recipient_snapshot_id = r.recipient_snapshot_id
+                      AND m.audience_criterion_id = g.audience_criterion_id
+        WHERE g.role_grant_id IS NOT NULL
+    ), event_matches AS (
+        INSERT INTO ldc_comms.recipient_event_match(recipient_snapshot_id, event_registration_id, audience_criterion_id)
+        SELECT DISTINCT r.recipient_snapshot_id, g.event_registration_id, g.audience_criterion_id
+        FROM recipients r JOIN grounds g USING (person_id)
+        JOIN matches m ON m.recipient_snapshot_id = r.recipient_snapshot_id
+                      AND m.audience_criterion_id = g.audience_criterion_id
+        WHERE g.event_registration_id IS NOT NULL
+    )
+    SELECT count(*) INTO v_recipient_count FROM recipients;
 
     -- Archive any previously published active edition for the same announcement (exactly one active publication).
     SELECT announcement_edition_id INTO v_prior_pub
@@ -739,6 +683,8 @@ BEGIN
     UPDATE ldc_comms.announcement_edition
     SET release_stage = 'published', published_at = v_now, published_by_actor_id = v_hist
     WHERE announcement_edition_id = p_edition;
+
+    PERFORM ldc_comms_api.stage_announcement_notices(p_edition, v_now);
 
     v_intent := gen_random_uuid();
     INSERT INTO ldc_ops.transactional_outbox(intent_id, producer_module, event_kind, effect_ref, occurred_at, state, protected_payload)
@@ -795,7 +741,15 @@ BEGIN
               AND e.archived_at IS NULL
               AND ldc_comms_api.edition_is_public(e.announcement_edition_id)
               AND ldc_comms_api.edition_attachments_cleared(e.announcement_edition_id, true)
-              AND (p_before IS NULL OR (e.published_at, e.announcement_edition_id) < (p_before, p_before_id))
+              AND (p_before IS NULL OR (e.pinned, e.published_at, e.announcement_edition_id) < (
+                  coalesce((
+                      SELECT cursor_edition.pinned FROM ldc_comms.announcement_edition cursor_edition
+                      WHERE cursor_edition.announcement_edition_id = p_before_id AND cursor_edition.published_at = p_before
+                        AND cursor_edition.release_stage = 'published'
+                        AND ldc_comms_api.edition_is_public(p_before_id)
+                        AND ldc_comms_api.edition_attachments_cleared(p_before_id, true)
+                  ), false), p_before, p_before_id
+              ))
             ORDER BY e.pinned DESC, e.published_at DESC, e.announcement_edition_id DESC
             LIMIT p_limit + 1
         ) row_data
@@ -923,7 +877,18 @@ BEGIN
                           AND ldc_comms_api.person_matches_original_edition(e.announcement_edition_id, v_person, v_now))
                   )
                   AND (p_body->>'unread_only' IS NULL OR (p_body->>'unread_only')::boolean IS FALSE OR coalesce(ar.read, false) IS FALSE)
-                  AND (v_before IS NULL OR (e.published_at, e.announcement_edition_id) < (v_before, v_before_id))
+                  AND (v_before IS NULL OR (e.pinned, e.published_at, e.announcement_edition_id) < (
+                      coalesce((
+                          SELECT cursor_edition.pinned FROM ldc_comms.announcement_edition cursor_edition
+                          WHERE cursor_edition.announcement_edition_id = v_before_id AND cursor_edition.published_at = v_before
+                            AND cursor_edition.release_stage = 'published' AND (
+                                (ldc_comms_api.edition_is_public(v_before_id)
+                                 AND ldc_comms_api.edition_attachments_cleared(v_before_id, true))
+                                OR (NOT ldc_comms_api.edition_is_public(v_before_id)
+                                    AND ldc_comms_api.person_matches_original_edition(v_before_id, v_person, v_now))
+                            )
+                      ), false), v_before, v_before_id
+                  ))
                 ORDER BY e.pinned DESC, e.published_at DESC, e.announcement_edition_id DESC
                 LIMIT v_limit + 1
             ) r
@@ -1162,12 +1127,13 @@ BEGIN
         -- Immutable approved/scheduled/published editions (and draft criteria/attachment changes,
         -- since ldc_comms_owner holds no DELETE grants) fork into a fresh draft edition.
         -- Replacing a scheduled edition invalidates its previous approval and queued jobs.
-        IF v_edition.release_stage = 'draft' AND NOT (p_body ? 'criteria') AND NOT (p_body ? 'attachments') THEN
+        IF p_body ? 'editorial_title' THEN
+            UPDATE ldc_comms.announcement SET editorial_title = btrim(p_body->>'editorial_title')
+            WHERE announcement_id = v_edition.announcement_id;
+        END IF;
+        IF v_edition.release_stage = 'draft' AND NOT (p_body ? 'criteria') AND NOT (p_body ? 'attachments')
+           AND NOT coalesce((p_body->>'replace_translations')::boolean, false) THEN
             v_edition_id := v_edition.announcement_edition_id;
-            IF p_body ? 'editorial_title' THEN
-                UPDATE ldc_comms.announcement SET editorial_title = btrim(p_body->>'editorial_title')
-                WHERE announcement_id = v_edition.announcement_id;
-            END IF;
             IF p_body ? 'pinned' THEN
                 UPDATE ldc_comms.announcement_edition SET pinned = (p_body->>'pinned')::boolean
                 WHERE announcement_edition_id = v_edition_id;
@@ -1205,7 +1171,8 @@ BEGIN
             -- Copy prior translations then overlay supplied updates.
             INSERT INTO ldc_comms.announcement_translation(announcement_translation_id, subject, message, announcement_edition_id, language_code)
             SELECT gen_random_uuid(), subject, message, v_edition_id, language_code
-            FROM ldc_comms.announcement_translation WHERE announcement_edition_id = v_src_edition;
+            FROM ldc_comms.announcement_translation WHERE announcement_edition_id = v_src_edition
+              AND NOT coalesce((p_body->>'replace_translations')::boolean, false);
 
             FOR v_tr IN SELECT * FROM jsonb_array_elements(coalesce(p_body->'translations', '[]'::jsonb)) LOOP
                 INSERT INTO ldc_comms.announcement_translation(
@@ -1360,9 +1327,12 @@ BEGIN
         v_sched := (p_body->>'scheduled_for')::timestamptz;
         IF v_sched IS NULL OR v_sched <= v_now THEN PERFORM ldc_comms_api.raise_err('invalid_schedule_time'); END IF;
 
+        PERFORM 1 FROM ldc_comms.announcement a
+        WHERE a.announcement_id = (
+            SELECT e.announcement_id FROM ldc_comms.announcement_edition e WHERE e.announcement_edition_id = v_edition_id
+        ) FOR UPDATE;
         SELECT * INTO v_edition FROM ldc_comms.announcement_edition WHERE announcement_edition_id = v_edition_id FOR UPDATE;
         IF NOT FOUND THEN PERFORM ldc_comms_api.raise_err('not_found'); END IF;
-        PERFORM 1 FROM ldc_comms.announcement WHERE announcement_id = v_edition.announcement_id FOR UPDATE;
         IF v_edition.release_stage NOT IN ('draft', 'scheduled') THEN
             PERFORM ldc_comms_api.raise_err('edition_immutable');
         END IF;
@@ -1452,7 +1422,9 @@ DECLARE
     v_lease uuid;
     v_payload jsonb;
 BEGIN
-    PERFORM ldc_comms_api.require_synthetic('https://auth.fixture.invalid/auth/v1');
+    IF NOT ldc_comms_api.fixture_enabled('https://auth.fixture.invalid/auth/v1') THEN
+        RETURN NULL;
+    END IF;
     IF p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 1 AND 300 THEN
         PERFORM ldc_comms_api.raise_err('invalid_input', '22023');
     END IF;
@@ -1477,6 +1449,12 @@ BEGIN
         LIMIT 32 FOR UPDATE OF j SKIP LOCKED
     LOOP
         v_now := clock_timestamp();
+        -- Read leases in a new statement after obtaining the job row lock.
+        IF EXISTS (
+            SELECT 1 FROM ldc_ops.worker_lease WHERE job_id = v_job.job_id
+              AND released_at IS NULL AND expires_at > v_now
+        ) THEN CONTINUE; END IF;
+        IF ldc_comms_api.recover_interrupted_dispatch(v_job.job_id, v_now) THEN CONTINUE; END IF;
         SELECT protected_payload::jsonb INTO v_payload FROM ldc_ops.transactional_outbox WHERE intent_id = v_job.intent_id;
         SELECT coalesce(max(attempt_number), 0) + 1 INTO v_gen FROM ldc_ops.job_attempt WHERE job_id = v_job.job_id;
         UPDATE ldc_ops.worker_lease SET released_at = v_now WHERE job_id = v_job.job_id AND released_at IS NULL;
@@ -1528,15 +1506,23 @@ BEGIN
       AND l.lease_id = p_lease AND l.worker_ref = session_user AND l.released_at IS NULL AND l.expires_at > v_now;
     IF v_payload IS NULL THEN RETURN 'suppressed'; END IF;
 
+    PERFORM 1 FROM ldc_comms.announcement WHERE announcement_id = (v_payload->>'announcement_id')::uuid
+    FOR UPDATE;
+    SELECT * INTO v_edition FROM ldc_comms.announcement_edition
+    WHERE announcement_edition_id = (v_payload->>'edition_id')::uuid FOR UPDATE;
+    IF NOT FOUND THEN RETURN 'suppressed'; END IF;
     SELECT * INTO v_approval FROM ldc_comms.announcement_schedule_approval
     WHERE announcement_schedule_approval_id = (v_payload->>'approval_id')::uuid FOR UPDATE;
-    IF NOT FOUND OR v_approval.invalidated_at IS NOT NULL OR v_approval.scheduled_for > v_now THEN
+    v_now := clock_timestamp();
+    IF NOT FOUND OR v_approval.announcement_edition_id <> v_edition.announcement_edition_id
+       OR v_approval.invalidated_at IS NOT NULL OR v_approval.scheduled_for > v_now OR NOT EXISTS (
+        SELECT 1 FROM ldc_ops.worker_lease
+        WHERE lease_id = p_lease AND job_id = p_job AND worker_ref = session_user
+          AND released_at IS NULL AND expires_at > v_now
+    ) THEN
         RETURN 'suppressed';
     END IF;
-
-    SELECT * INTO v_edition FROM ldc_comms.announcement_edition
-    WHERE announcement_edition_id = v_approval.announcement_edition_id FOR UPDATE;
-    IF NOT FOUND OR v_edition.release_stage <> 'scheduled' OR v_edition.scheduled_for IS DISTINCT FROM v_approval.scheduled_for THEN
+    IF v_edition.release_stage <> 'scheduled' OR v_edition.scheduled_for IS DISTINCT FROM v_approval.scheduled_for THEN
         RETURN 'suppressed';
     END IF;
 
@@ -1545,6 +1531,10 @@ BEGIN
     IF ldc_access.institutional_account_available_v1('https://auth.fixture.invalid/auth/v1', v_approver_person, v_now) IS NOT TRUE THEN
         RETURN 'suppressed';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM ldc_access.announcement_identity_matches_v1(true, false, ARRAY[]::text[], v_approver_person)
+        WHERE verified_match
+    ) THEN RETURN 'suppressed'; END IF;
     IF NOT EXISTS (
         SELECT 1 FROM ldc_identity.role_grant rg
         JOIN ldc_identity.role_permission rp ON rp.role_designation = rg.role_id

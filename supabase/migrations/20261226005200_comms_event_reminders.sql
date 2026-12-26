@@ -23,7 +23,18 @@ CREATE POLICY comms_api_update ON ldc_comms.reminder_occurrence FOR UPDATE TO ld
 CREATE POLICY comms_api_select ON ldc_event.event_schedule FOR SELECT TO ldc_comms_owner USING (true);
 
 ALTER TABLE ldc_comms.reminder_occurrence
-    ADD CONSTRAINT ck_c12_standing CHECK (reminder_standing IN ('scheduled', 'delivered', 'superseded', 'cancelled'));
+    ADD COLUMN schedule_start timestamptz,
+    ADD COLUMN schedule_effective_from timestamptz,
+    ADD COLUMN due_at timestamptz,
+    ADD COLUMN invalidated_at timestamptz,
+    DROP CONSTRAINT ak_c12_1,
+    ADD CONSTRAINT ck_c12_standing CHECK (
+        reminder_standing IN ('scheduled', 'delivered', 'superseded', 'cancelled', 'suppressed', 'uncertain')
+    );
+
+CREATE UNIQUE INDEX uk_comms_reminder_revision
+    ON ldc_comms.reminder_occurrence (reminder_rule_id, event_registration_id, schedule_start, schedule_effective_from)
+    WHERE reminder_standing IN ('scheduled', 'delivered', 'suppressed', 'uncertain');
 
 CREATE UNIQUE INDEX uk_comms_rule_schedule_offset
     ON ldc_comms.reminder_rule (event_schedule_id, advance_interval);
@@ -42,7 +53,8 @@ CREATE FUNCTION ldc_comms_api.reminder_occurrence_valid(
         JOIN ldc_event.event e ON e.event_id = es.event_id
         JOIN ldc_event.event_registration er ON er.event_registration_id = ro.event_registration_id
         WHERE ro.reminder_occurrence_id = p_occurrence
-          AND ro.reminder_standing = 'scheduled'
+          AND ro.reminder_standing IN ('scheduled', 'delivered', 'uncertain')
+          AND ro.invalidated_at IS NULL
           AND rr.enabled IS TRUE
           AND e.cancelled_at IS NULL
           AND er.registration_standing = 'confirmed'
@@ -50,6 +62,8 @@ CREATE FUNCTION ldc_comms_api.reminder_occurrence_valid(
           AND er.cancelled_at IS NULL
           AND er.event_id = es.event_id
           AND er.event_schedule_id = es.event_schedule_id
+          AND ro.schedule_start = es.start AND ro.schedule_effective_from = es.effective_from
+          AND ro.due_at <= p_at
           AND es.start > p_at
     )
 $$;
@@ -83,7 +97,10 @@ BEGIN
     IF v_row.recipient_snapshot_id IS NOT NULL THEN
         SELECT s.announcement_edition_id INTO v_edition
         FROM ldc_comms.recipient_snapshot s WHERE s.recipient_snapshot_id = v_row.recipient_snapshot_id;
-        IF v_edition IS NULL OR NOT ldc_comms_api.person_matches_original_edition(v_edition, v_row.person_id, p_at) THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM ldc_comms.announcement_edition WHERE announcement_edition_id = v_edition
+              AND release_stage = 'published' AND archived_at IS NULL
+        ) OR NOT ldc_comms_api.person_matches_original_edition(v_edition, v_row.person_id, p_at) THEN
             RETURN false;
         END IF;
     END IF;
@@ -96,26 +113,41 @@ END;
 $$;
 
 -- Cancel reminder occurrences & pending jobs for a given set of reminder_rule IDs.
-CREATE FUNCTION ldc_comms_api.cancel_reminder_jobs_for_rules(p_rules uuid[], p_new_standing text)
+CREATE FUNCTION ldc_comms_api.cancel_reminder_occurrences(p_occurrences uuid[], p_new_standing text)
 RETURNS integer LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE v_count integer := 0;
 BEGIN
-    UPDATE ldc_comms.reminder_occurrence
-    SET reminder_standing = p_new_standing
-    WHERE reminder_rule_id = ANY (p_rules) AND reminder_standing = 'scheduled';
-    GET DIAGNOSTICS v_count = ROW_COUNT;
-
-    UPDATE ldc_ops.background_job j
-    SET state = 'cancelled'
-    FROM ldc_ops.transactional_outbox o
+    -- Match worker completion's job-before-occurrence lock order, including
+    -- claimed jobs that still need to recheck eligibility before capture.
+    PERFORM 1 FROM ldc_ops.background_job j
+    JOIN ldc_ops.transactional_outbox o USING (intent_id)
     JOIN ldc_comms.notification_delivery d ON d.notification_delivery_id = (o.protected_payload::jsonb->>'delivery_id')::uuid
     JOIN ldc_comms.notification n ON n.notification_id = d.notification_id
-    JOIN ldc_comms.reminder_occurrence ro ON ro.reminder_occurrence_id = n.reminder_occurrence_id
-    WHERE o.intent_id = j.intent_id
-      AND o.producer_module = 'communications'
-      AND j.work_kind = 'reminder.synthetic.v1'
-      AND j.state IN ('queued', 'retry')
-      AND ro.reminder_rule_id = ANY (p_rules);
+    WHERE j.work_kind = 'reminder.synthetic.v1' AND j.state IN ('queued', 'retry', 'running')
+      AND n.reminder_occurrence_id = ANY(p_occurrences)
+    ORDER BY j.job_id FOR UPDATE OF j;
+
+    SELECT count(*) INTO v_count FROM ldc_comms.reminder_occurrence
+    WHERE reminder_occurrence_id = ANY(p_occurrences) AND reminder_standing = 'scheduled';
+    UPDATE ldc_comms.reminder_occurrence SET invalidated_at = clock_timestamp(),
+        reminder_standing = CASE WHEN reminder_standing = 'scheduled' THEN p_new_standing ELSE reminder_standing END
+    WHERE reminder_occurrence_id = ANY(p_occurrences) AND invalidated_at IS NULL;
+
+    WITH cancelled AS (
+        UPDATE ldc_ops.background_job j SET state = 'cancelled'
+        FROM ldc_ops.transactional_outbox o
+        JOIN ldc_comms.notification_delivery d ON d.notification_delivery_id = (o.protected_payload::jsonb->>'delivery_id')::uuid
+        JOIN ldc_comms.notification n ON n.notification_id = d.notification_id
+        WHERE o.intent_id = j.intent_id AND o.producer_module = 'communications'
+          AND j.work_kind = 'reminder.synthetic.v1' AND j.state IN ('queued', 'retry')
+          AND n.reminder_occurrence_id = ANY(p_occurrences)
+        RETURNING j.intent_id, d.notification_delivery_id
+    ), outbox AS (
+        UPDATE ldc_ops.transactional_outbox o SET state = 'cancelled'
+        FROM cancelled c WHERE c.intent_id = o.intent_id
+    )
+    UPDATE ldc_comms.notification_delivery d SET delivery_outcome = 'suppressed', outcome_time = clock_timestamp()
+    FROM cancelled c WHERE c.notification_delivery_id = d.notification_delivery_id;
 
     RETURN v_count;
 END;
@@ -131,6 +163,7 @@ DECLARE
     v_sched_id uuid;
     v_sched_event_id uuid;
     v_sched_start timestamptz;
+    v_sched_effective_from timestamptz;
     v_offsets bigint[];
     v_offset bigint;
     v_rule_id uuid;
@@ -148,6 +181,7 @@ DECLARE
     v_staged integer := 0;
     v_cancelled integer := 0;
     v_rule_ids uuid[];
+    v_occurrences uuid[];
 BEGIN
     IF p_correlation IS NULL THEN PERFORM ldc_comms_api.raise_err('invalid_input', '22023'); END IF;
     v_actor := ldc_comms_api.require_actor_command(p_identity, 'comms.reminder.' || p_operation);
@@ -157,6 +191,17 @@ BEGIN
        AND NOT ldc_comms_api.has_permission(v_actor, p_identity->>'aal', 'communications.edit', 'edit', 'announcement') THEN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'forbidden';
     END IF;
+
+    SELECT coalesce(
+        (SELECT e.event_id FROM ldc_event.event_schedule e WHERE e.event_schedule_id = (p_body->>'event_schedule_id')::uuid),
+        (SELECT r.event_id FROM ldc_event.event_registration r WHERE r.event_registration_id = (p_body->>'event_registration_id')::uuid),
+        (p_body->>'event_id')::uuid
+    ) INTO v_sched_event_id;
+    IF v_sched_event_id IS NULL OR (p_body ? 'event_id' AND v_sched_event_id <> (p_body->>'event_id')::uuid) THEN
+        PERFORM ldc_comms_api.raise_err('not_found');
+    END IF;
+    PERFORM pg_advisory_xact_lock(52, hashtext(v_sched_event_id::text));
+    v_now := clock_timestamp();
 
     IF p_operation = 'configure_rules' THEN
         SELECT event_schedule_id, event_id, start
@@ -189,13 +234,20 @@ BEGIN
             ));
         END LOOP;
 
+        UPDATE ldc_comms.reminder_rule SET enabled = false
+        WHERE event_schedule_id = v_sched_id AND advance_interval <> ALL(v_offsets);
+        SELECT array_agg(ro.reminder_occurrence_id) INTO v_occurrences
+        FROM ldc_comms.reminder_occurrence ro JOIN ldc_comms.reminder_rule rr USING (reminder_rule_id)
+        WHERE rr.event_schedule_id = v_sched_id AND NOT rr.enabled AND ro.reminder_standing = 'scheduled';
+        PERFORM ldc_comms_api.cancel_reminder_occurrences(v_occurrences, 'cancelled');
+
         PERFORM ldc_service.write_audit(v_person, 'comms.reminder.rules_configured', 'event_schedule',
             v_sched_id, p_correlation, 'rules_saved', 'communications.edit');
         RETURN jsonb_build_object('event_schedule_id', v_sched_id, 'rules', v_rules);
 
     ELSIF p_operation = 'stage_occurrences' THEN
-        SELECT event_schedule_id, event_id, start
-        INTO v_sched_id, v_sched_event_id, v_sched_start
+        SELECT event_schedule_id, event_id, start, effective_from
+        INTO v_sched_id, v_sched_event_id, v_sched_start, v_sched_effective_from
         FROM ldc_event.event_schedule
         WHERE event_schedule_id = (p_body->>'event_schedule_id')::uuid;
         IF NOT FOUND THEN PERFORM ldc_comms_api.raise_err('not_found'); END IF;
@@ -203,6 +255,12 @@ BEGIN
         IF EXISTS (SELECT 1 FROM ldc_event.event e WHERE e.event_id = v_sched_event_id AND e.cancelled_at IS NOT NULL) THEN
             RETURN jsonb_build_object('event_schedule_id', v_sched_id, 'staged', 0, 'reason', 'event_cancelled');
         END IF;
+
+        SELECT array_agg(ro.reminder_occurrence_id) INTO v_occurrences
+        FROM ldc_comms.reminder_occurrence ro JOIN ldc_comms.reminder_rule rr USING (reminder_rule_id)
+        WHERE rr.event_schedule_id = v_sched_id AND ro.invalidated_at IS NULL
+          AND (ro.schedule_start, ro.schedule_effective_from) IS DISTINCT FROM (v_sched_start, v_sched_effective_from);
+        PERFORM ldc_comms_api.cancel_reminder_occurrences(v_occurrences, 'superseded');
 
         SELECT notification_template_edition_id INTO v_template
         FROM ldc_comms.notification_template_edition
@@ -225,9 +283,14 @@ BEGIN
             -- Skip reminders whose due time has already passed.
             IF v_due <= v_now THEN CONTINUE; END IF;
 
-            INSERT INTO ldc_comms.reminder_occurrence(reminder_occurrence_id, reminder_standing, reminder_rule_id, event_registration_id)
-            VALUES (gen_random_uuid(), 'scheduled', v_reg.reminder_rule_id, v_reg.event_registration_id)
-            ON CONFLICT (reminder_rule_id, event_registration_id) DO NOTHING
+            INSERT INTO ldc_comms.reminder_occurrence(
+                reminder_occurrence_id, reminder_standing, reminder_rule_id, event_registration_id,
+                schedule_start, schedule_effective_from, due_at
+            ) VALUES (
+                gen_random_uuid(), 'scheduled', v_reg.reminder_rule_id, v_reg.event_registration_id,
+                v_sched_start, v_sched_effective_from, v_due
+            )
+            ON CONFLICT DO NOTHING
             RETURNING reminder_occurrence_id INTO v_occ_id;
             IF v_occ_id IS NULL THEN CONTINUE; END IF;
 
@@ -272,8 +335,9 @@ BEGIN
         SELECT array_agg(reminder_rule_id) INTO v_rule_ids
         FROM ldc_comms.reminder_rule WHERE event_schedule_id = (p_body->>'event_schedule_id')::uuid;
         IF v_rule_ids IS NOT NULL THEN
-            UPDATE ldc_comms.reminder_rule SET enabled = false WHERE reminder_rule_id = ANY (v_rule_ids);
-            v_cancelled := ldc_comms_api.cancel_reminder_jobs_for_rules(v_rule_ids, 'superseded');
+            SELECT array_agg(reminder_occurrence_id) INTO v_occurrences FROM ldc_comms.reminder_occurrence
+            WHERE reminder_rule_id = ANY(v_rule_ids);
+            v_cancelled := ldc_comms_api.cancel_reminder_occurrences(v_occurrences, 'superseded');
         END IF;
         PERFORM ldc_service.write_audit(v_person, 'comms.reminder.schedule_invalidated', 'event_schedule',
             (p_body->>'event_schedule_id')::uuid, p_correlation, 'schedule_superseded', 'communications.publish');
@@ -286,29 +350,18 @@ BEGIN
         WHERE es.event_id = (p_body->>'event_id')::uuid;
         IF v_rule_ids IS NOT NULL THEN
             UPDATE ldc_comms.reminder_rule SET enabled = false WHERE reminder_rule_id = ANY (v_rule_ids);
-            v_cancelled := ldc_comms_api.cancel_reminder_jobs_for_rules(v_rule_ids, 'cancelled');
+            SELECT array_agg(reminder_occurrence_id) INTO v_occurrences FROM ldc_comms.reminder_occurrence
+            WHERE reminder_rule_id = ANY(v_rule_ids);
+            v_cancelled := ldc_comms_api.cancel_reminder_occurrences(v_occurrences, 'cancelled');
         END IF;
         PERFORM ldc_service.write_audit(v_person, 'comms.reminder.event_invalidated', 'event',
             (p_body->>'event_id')::uuid, p_correlation, 'event_cancelled', 'communications.publish');
         RETURN jsonb_build_object('invalidated', v_cancelled);
 
     ELSIF p_operation = 'invalidate_registration' THEN
-        UPDATE ldc_comms.reminder_occurrence
-        SET reminder_standing = 'cancelled'
-        WHERE event_registration_id = (p_body->>'event_registration_id')::uuid
-          AND reminder_standing = 'scheduled';
-        GET DIAGNOSTICS v_cancelled = ROW_COUNT;
-
-        UPDATE ldc_ops.background_job j
-        SET state = 'cancelled'
-        FROM ldc_ops.transactional_outbox o
-        JOIN ldc_comms.notification_delivery d ON d.notification_delivery_id = (o.protected_payload::jsonb->>'delivery_id')::uuid
-        JOIN ldc_comms.notification n ON n.notification_id = d.notification_id
-        WHERE o.intent_id = j.intent_id
-          AND o.producer_module = 'communications'
-          AND j.work_kind = 'reminder.synthetic.v1'
-          AND j.state IN ('queued', 'retry')
-          AND n.event_registration_id = (p_body->>'event_registration_id')::uuid;
+        SELECT array_agg(reminder_occurrence_id) INTO v_occurrences FROM ldc_comms.reminder_occurrence
+        WHERE event_registration_id = (p_body->>'event_registration_id')::uuid;
+        v_cancelled := ldc_comms_api.cancel_reminder_occurrences(v_occurrences, 'cancelled');
 
         PERFORM ldc_service.write_audit(v_person, 'comms.reminder.registration_invalidated', 'event_registration',
             (p_body->>'event_registration_id')::uuid, p_correlation, 'registration_changed', 'communications.publish');

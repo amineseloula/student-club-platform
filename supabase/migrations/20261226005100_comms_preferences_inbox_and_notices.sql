@@ -173,6 +173,7 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
             WHEN 'refund_review.opened' THEN CASE p_locale WHEN 'fr' THEN 'Un examen de remboursement a été ouvert. Aucun remboursement n’est encore effectué.' WHEN 'ar' THEN 'تم فتح مراجعة استرداد. لم يتم تنفيذ أي استرداد بعد.' ELSE 'A refund review has been opened. No refund has been executed.' END
             WHEN 'refund_review.updated' THEN CASE p_locale WHEN 'fr' THEN 'Votre dossier d’examen de remboursement a été mis à jour. Aucun paiement final n’est confirmé.' WHEN 'ar' THEN 'تم تحديث ملف مراجعة الاسترداد. لم يتم تأكيد أي دفع نهائي.' ELSE 'Your refund review has been updated. No payout is confirmed.' END
             WHEN 'event.reminder' THEN CASE p_locale WHEN 'fr' THEN 'Rappel : un événement auquel vous êtes inscrit approche.' WHEN 'ar' THEN 'تذكير: فعالية مسجل بها تقترب.' ELSE 'Reminder: an event you are registered for is coming up.' END
+            WHEN 'announcement.published' THEN CASE p_locale WHEN 'fr' THEN 'Une nouvelle annonce du club est disponible.' WHEN 'ar' THEN 'يتوفر إعلان جديد من النادي.' ELSE 'A new club announcement is available.' END
             ELSE CASE p_locale WHEN 'fr' THEN 'Vous avez une nouvelle notification.' WHEN 'ar' THEN 'لديك إشعار جديد.' ELSE 'You have a new notification.' END
         END
     )
@@ -352,6 +353,10 @@ BEGIN
                             'seat_reservation_id', n.seat_reservation_id,
                             'waitlist_entry_id', n.waitlist_entry_id,
                             'refund_review_id', n.refund_review_id,
+                            'announcement_edition_id', (
+                                SELECT announcement_edition_id FROM ldc_comms.recipient_snapshot
+                                WHERE recipient_snapshot_id = n.recipient_snapshot_id
+                            ),
                             'reminder_occurrence_id', n.reminder_occurrence_id
                         )) AS reference,
                         coalesce((
@@ -420,9 +425,9 @@ $$;
 
 -- Producer-event intake (FR-COM-006): validates ACTUAL committed DB row and derives
 -- recipient person_id + factual outcome server-side. Never trusts client wording or person_id.
-CREATE FUNCTION ldc_comms_api.stage_producer_notice(
+CREATE FUNCTION ldc_comms_api.stage_notice(
     p_identity jsonb, p_body jsonb, p_correlation uuid
-) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+) RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE
     v_actor jsonb;
     v_caller uuid;
@@ -435,19 +440,18 @@ DECLARE
     v_locale ldc_shared.language_code;
     v_template uuid;
     v_note_id uuid;
-    v_channel text;
-    v_delivery_id uuid;
-    v_intent_id uuid;
-    v_job_id uuid;
     v_ver_dec uuid; v_mem_dec uuid; v_pay_ver uuid; v_wav_dec uuid;
     v_reg_id uuid; v_res_id uuid; v_wl_id uuid; v_ref_id uuid;
-    v_created_deliveries jsonb := '[]'::jsonb;
+    v_created_deliveries jsonb;
+    v_replayed boolean;
     v_finding text;
     v_occurrence text;
     v_obl_id uuid;
 BEGIN
-    v_actor := ldc_comms_api.require_actor_command(p_identity, 'comms.notice.stage');
-    v_caller := (v_actor->>'person_id')::uuid;
+    IF p_identity IS NOT NULL THEN
+        v_actor := ldc_comms_api.require_actor_command(p_identity, 'comms.notice.stage');
+        v_caller := (v_actor->>'person_id')::uuid;
+    END IF;
     IF p_correlation IS NULL OR v_source_kind IS NULL OR v_source_id IS NULL THEN
         PERFORM ldc_comms_api.raise_err('invalid_input', '22023');
     END IF;
@@ -506,9 +510,15 @@ BEGIN
         v_purpose := 'finance.waiver.v1';
         v_outcome := CASE WHEN v_finding = 'approved' THEN 'waiver.approved' ELSE 'waiver.rejected' END;
 
-    ELSIF v_source_kind = 'refund_review' THEN
-        SELECT rr.review_standing, rr.obligation_id INTO v_finding, v_obl_id
-        FROM ldc_finance.refund_review rr WHERE rr.refund_review_id = v_source_id;
+    ELSIF v_source_kind IN ('refund_review', 'refund_decision') THEN
+        IF v_source_kind = 'refund_review' THEN
+            SELECT rr.refund_review_id, rr.obligation_id INTO v_ref_id, v_obl_id
+            FROM ldc_finance.refund_review rr WHERE rr.refund_review_id = v_source_id;
+        ELSE
+            SELECT rr.refund_review_id, rr.obligation_id INTO v_ref_id, v_obl_id
+            FROM ldc_finance.refund_decision rd JOIN ldc_finance.refund_review rr USING (refund_review_id)
+            WHERE rd.refund_decision_id = v_source_id;
+        END IF;
         IF NOT FOUND THEN PERFORM ldc_comms_api.raise_err('not_found'); END IF;
         SELECT coalesce(
             (SELECT si.person_id FROM ldc_identity.annual_membership am
@@ -521,10 +531,9 @@ BEGIN
         ) INTO v_person
         FROM ldc_finance.financial_obligation o WHERE o.financial_obligation_id = v_obl_id;
         IF v_person IS NULL THEN PERFORM ldc_comms_api.raise_err('not_found'); END IF;
-        v_ref_id := v_source_id;
         v_purpose := 'finance.refund_review.v1';
-        -- NEVER describe a refund review as a completed refund.
-        v_outcome := CASE WHEN v_finding = 'open' THEN 'refund_review.opened' ELSE 'refund_review.updated' END;
+        v_outcome := CASE WHEN v_source_kind = 'refund_review' THEN 'refund_review.opened'
+                          ELSE 'refund_review.updated' END;
 
     ELSIF v_source_kind = 'event_registration' THEN
         SELECT si.person_id, er.registration_standing INTO v_person, v_finding
@@ -564,63 +573,54 @@ BEGIN
     END IF;
 
     -- Authorize caller: either self (read-own-event) or authorized communications publisher.
-    IF v_caller <> v_person
+    IF p_identity IS NOT NULL AND v_caller <> v_person
        AND NOT ldc_comms_api.has_permission(v_actor, p_identity->>'aal', 'communications.publish', 'publish', 'announcement') THEN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'forbidden';
     END IF;
 
-    SELECT notification_template_edition_id INTO v_template
-    FROM ldc_comms.notification_template_edition
-    WHERE purpose = v_purpose AND effective_from <= v_now
-    ORDER BY effective_from DESC LIMIT 1;
-    IF v_template IS NULL THEN PERFORM ldc_comms_api.raise_err('template_unavailable'); END IF;
+    -- Stable event identity across template changes and caller retries.
+    v_occurrence := v_source_kind || ':' || v_source_id::text;
+    PERFORM pg_advisory_xact_lock(51, hashtext(v_occurrence));
+    SELECT notification_id INTO v_note_id FROM ldc_comms.notification
+    WHERE person_id = v_person AND outcome_occurrence = v_occurrence;
+    v_replayed := FOUND;
 
-    SELECT coalesce(preferred_language_code, 'en'::ldc_shared.language_code) INTO v_locale
-    FROM ldc_identity.person WHERE person_id = v_person;
+    IF NOT v_replayed THEN
+        SELECT notification_template_edition_id INTO v_template
+        FROM ldc_comms.notification_template_edition
+        WHERE purpose = v_purpose AND effective_from <= v_now
+        ORDER BY effective_from DESC LIMIT 1;
+        IF v_template IS NULL THEN PERFORM ldc_comms_api.raise_err('template_unavailable'); END IF;
 
-    v_occurrence := v_source_kind || ':' || v_source_id::text || ':' || coalesce(nullif(btrim(p_body->>'occurrence_suffix'), ''), v_outcome);
-
-    INSERT INTO ldc_comms.notification(
-        notification_id, created_at, outcome_description, read, person_id, template_edition_id, language_code,
-        verification_decision_id, membership_decision_id, payment_verification_id, waiver_decision_id,
-        event_registration_id, seat_reservation_id, waitlist_entry_id, refund_review_id, outcome_occurrence
-    ) VALUES (
-        gen_random_uuid(), v_now, v_outcome, false, v_person, v_template, v_locale,
-        v_ver_dec, v_mem_dec, v_pay_ver, v_wav_dec, v_reg_id, v_res_id, v_wl_id, v_ref_id, v_occurrence
-    )
-    ON CONFLICT (person_id, template_edition_id, outcome_occurrence) DO NOTHING
-    RETURNING notification_id INTO v_note_id;
-
-    IF v_note_id IS NULL THEN
-        SELECT notification_id INTO STRICT v_note_id FROM ldc_comms.notification
-        WHERE person_id = v_person AND template_edition_id = v_template AND outcome_occurrence = v_occurrence;
-        RETURN jsonb_build_object('notification_id', v_note_id, 'outcome', v_outcome, 'replayed', true, 'deliveries', '[]'::jsonb);
+        SELECT coalesce(preferred_language_code, 'en'::ldc_shared.language_code) INTO v_locale
+        FROM ldc_identity.person WHERE person_id = v_person;
+        INSERT INTO ldc_comms.notification(
+            notification_id, created_at, outcome_description, read, person_id, template_edition_id, language_code,
+            verification_decision_id, membership_decision_id, payment_verification_id, waiver_decision_id,
+            event_registration_id, seat_reservation_id, waitlist_entry_id, refund_review_id, outcome_occurrence
+        ) VALUES (
+            gen_random_uuid(), v_now, v_outcome, false, v_person, v_template, v_locale,
+            v_ver_dec, v_mem_dec, v_pay_ver, v_wav_dec, v_reg_id, v_res_id, v_wl_id, v_ref_id, v_occurrence
+        ) RETURNING notification_id INTO v_note_id;
     END IF;
 
-    FOR v_channel IN SELECT DISTINCT value FROM jsonb_array_elements_text(coalesce(p_body->'channels', '["in_app","email"]'::jsonb)) LOOP
-        IF v_channel NOT IN ('in_app', 'email') THEN PERFORM ldc_comms_api.raise_err('invalid_input', '22023'); END IF;
-        v_delivery_id := NULL;
-        INSERT INTO ldc_comms.notification_delivery(notification_delivery_id, channel, delivery_outcome, notification_id)
-        VALUES (gen_random_uuid(), v_channel, 'pending', v_note_id)
-        ON CONFLICT (notification_id, channel) DO NOTHING
-        RETURNING notification_delivery_id INTO v_delivery_id;
-        IF v_delivery_id IS NULL THEN CONTINUE; END IF;
+    v_created_deliveries := ldc_comms_api.stage_channels(
+        v_note_id, v_person, coalesce(p_body->'channels', '["in_app","email"]'::jsonb), v_now
+    );
+    IF v_caller IS NOT NULL AND (NOT v_replayed OR jsonb_array_length(v_created_deliveries) <> 0) THEN
+        PERFORM ldc_service.write_audit(v_caller, 'comms.notice.staged', 'notification',
+            v_note_id, p_correlation, v_outcome, CASE WHEN v_caller = v_person THEN 'self' ELSE 'communications.publish' END);
+    END IF;
+    RETURN jsonb_build_object('notification_id', v_note_id, 'outcome', v_outcome, 'replayed', v_replayed,
+                              'deliveries', v_created_deliveries);
+END;
+$$;
 
-        v_intent_id := gen_random_uuid();
-        v_job_id := gen_random_uuid();
-        INSERT INTO ldc_ops.transactional_outbox(intent_id, producer_module, event_kind, effect_ref, occurred_at, state, protected_payload)
-        VALUES (
-            v_intent_id, 'communications', 'notification.comms.synthetic.v1', v_delivery_id::text, v_now, 'pending',
-            jsonb_build_object('version', 1, 'delivery_id', v_delivery_id, 'person_id', v_person, 'channel', v_channel)::text
-        );
-        INSERT INTO ldc_ops.background_job(job_id, intent_id, work_kind, eligible_at, state, attempt_limit)
-        VALUES (v_job_id, v_intent_id, 'notification.comms.synthetic.v1', v_now, 'queued', 4);
-        v_created_deliveries := v_created_deliveries || jsonb_build_array(jsonb_build_object('delivery_id', v_delivery_id, 'channel', v_channel, 'job_id', v_job_id));
-    END LOOP;
-
-    PERFORM ldc_service.write_audit(v_caller, 'comms.notice.staged', 'notification',
-        v_note_id, p_correlation, v_outcome, CASE WHEN v_caller = v_person THEN 'self' ELSE 'communications.publish' END);
-    RETURN jsonb_build_object('notification_id', v_note_id, 'outcome', v_outcome, 'replayed', false, 'deliveries', v_created_deliveries);
+CREATE FUNCTION ldc_comms_api.stage_producer_notice(p_identity jsonb, p_body jsonb, p_correlation uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    IF p_identity IS NULL THEN PERFORM ldc_comms_api.raise_err('forbidden', '42501'); END IF;
+    RETURN ldc_comms_api.stage_notice(p_identity, p_body, p_correlation);
 END;
 $$;
 
@@ -681,7 +681,12 @@ BEGIN
     SELECT protected_payload::jsonb INTO v_payload FROM ldc_ops.transactional_outbox WHERE intent_id = v_job.intent_id;
     v_delivery := (v_payload->>'delivery_id')::uuid;
 
-    IF v_final = 'succeeded' AND v_delivery IS NOT NULL AND NOT ldc_comms_api.eligible_delivery(v_delivery, v_now) THEN
+    IF v_final = 'succeeded' AND v_delivery IS NOT NULL
+       AND NOT EXISTS (
+           SELECT 1 FROM ldc_ops.job_attempt WHERE job_id = p_job
+             AND attempt_number = v_lease.lease_generation AND outcome = 'capturing'
+       )
+       AND NOT ldc_comms_api.eligible_delivery(v_delivery, v_now) THEN
         v_final := 'suppressed';
     END IF;
 
@@ -716,6 +721,7 @@ BEGIN
             submitted_at = CASE WHEN v_next = 'succeeded' THEN v_now ELSE submitted_at END,
             outcome_time = v_now
         WHERE notification_delivery_id = v_delivery;
+        PERFORM ldc_comms_api.refresh_reminder_outcome(v_delivery);
     END IF;
     RETURN true;
 END;

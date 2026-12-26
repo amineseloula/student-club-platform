@@ -30,6 +30,11 @@ $policies$;
 CREATE POLICY comms_audit_insert ON ldc_shared.audit_event FOR INSERT TO ldc_comms_owner WITH CHECK (true);
 CREATE POLICY comms_hist_insert ON ldc_shared.historical_actor FOR INSERT TO ldc_comms_owner WITH CHECK (true);
 
+-- Preserve the exact historical code before introducing the v1 workflow stages.
+ALTER TABLE ldc_comms.contact_conversation ADD COLUMN legacy_handling_stage text;
+UPDATE ldc_comms.contact_conversation
+SET legacy_handling_stage = handling_stage, handling_stage = 'open'
+WHERE handling_stage NOT IN ('open', 'in_progress', 'awaiting_reply', 'resolved', 'closed');
 ALTER TABLE ldc_comms.contact_conversation
     ADD CONSTRAINT ck_c13_stage CHECK (handling_stage IN ('open', 'in_progress', 'awaiting_reply', 'resolved', 'closed'));
 ALTER TABLE ldc_comms.correspondence_item
@@ -37,6 +42,14 @@ ALTER TABLE ldc_comms.correspondence_item
 ALTER TABLE ldc_comms.correspondence_attempt
     ADD CONSTRAINT ck_c16_direction CHECK (direction IN ('inbound', 'outbound'));
 ALTER TABLE ldc_comms.correspondence_attempt
+    ADD COLUMN job_id uuid REFERENCES ldc_ops.background_job(job_id),
+    ADD COLUMN inbound_message text,
+    ADD COLUMN inbound_reply_ref text,
+    ADD COLUMN inbound_conversation_ref uuid,
+    ADD COLUMN inbound_sender text,
+    ADD COLUMN resolved_at timestamptz,
+    ADD COLUMN resolver_actor_id uuid REFERENCES ldc_shared.historical_actor(historical_actor_id),
+    ADD COLUMN resolution_note text,
     ADD CONSTRAINT ck_c16_outcome CHECK (outcome IN (
         'queued', 'delivered', 'transient', 'failed', 'uncertain',
         'matched', 'pending_manual_review', 'resolved_manual', 'dismissed'
@@ -248,7 +261,16 @@ BEGIN
                             'direction', a.direction,
                             'outcome', a.outcome,
                             'provider_namespace', a.provider_namespace,
-                            'external_message_ref', a.external_message_ref
+                            'external_message_ref', a.external_message_ref,
+                            'resolved_at', a.resolved_at,
+                            'resolution_note', a.resolution_note,
+                            'transport_attempts', coalesce((
+                                SELECT jsonb_agg(jsonb_build_object(
+                                    'number', ja.attempt_number, 'started_at', ja.started_at,
+                                    'finished_at', ja.finished_at, 'outcome', ja.outcome
+                                ) ORDER BY ja.attempt_number)
+                                FROM ldc_ops.job_attempt ja WHERE ja.job_id = a.job_id
+                            ), '[]'::jsonb)
                         ) ORDER BY a.attempt_time, a.correspondence_attempt_id)
                         FROM ldc_comms.correspondence_attempt a WHERE a.correspondence_item_id = i.correspondence_item_id
                     ), '[]'::jsonb)
@@ -338,6 +360,8 @@ BEGIN
         );
         INSERT INTO ldc_ops.background_job(job_id, intent_id, work_kind, eligible_at, state, attempt_limit)
         VALUES (v_job_id, v_intent_id, 'comms.reply.synthetic.v1', v_now, 'queued', 4);
+        UPDATE ldc_comms.correspondence_attempt SET job_id = v_job_id
+        WHERE correspondence_attempt_id = v_attempt_id;
 
         PERFORM ldc_service.complete_identity_request('comms.contact.reply.v1', v_person, v_key, p_body, v_item_id);
         RETURN jsonb_build_object(
@@ -353,6 +377,7 @@ BEGIN
         IF v_namespace = '' OR v_ext_ref = '' THEN
             PERFORM ldc_comms_api.raise_err('invalid_input', '22023');
         END IF;
+        PERFORM pg_advisory_xact_lock(53, hashtext(v_namespace || ':' || v_ext_ref));
 
         -- Duplicate external message ref is safely rejected/deduplicated.
         IF EXISTS (
@@ -375,14 +400,17 @@ BEGIN
         );
 
         -- Match ONLY via trusted provider reply reference (in_reply_to_attempt_ref), never by subject.
-        IF p_body ? 'in_reply_to_ref' AND btrim(p_body->>'in_reply_to_ref') <> '' THEN
+        IF v_namespace = 'synthetic.capture.invalid'
+           AND nullif(btrim(p_body->>'in_reply_to_ref'), '') IS NOT NULL THEN
             SELECT count(DISTINCT ci.conversation_id), min(ci.conversation_id::text)::uuid
             INTO v_next_order, v_target_conv
             FROM ldc_comms.correspondence_attempt pa
             JOIN ldc_comms.correspondence_item ci ON ci.correspondence_item_id = pa.correspondence_item_id
             WHERE pa.provider_namespace = v_namespace
-              AND pa.external_message_ref = btrim(p_body->>'in_reply_to_ref');
-            IF v_next_order <> 1 THEN
+              AND pa.external_message_ref = btrim(p_body->>'in_reply_to_ref')
+              AND pa.direction = 'outbound' AND pa.outcome = 'delivered';
+            IF v_next_order <> 1 OR (p_body ? 'conversation_id'
+                AND v_target_conv IS DISTINCT FROM (p_body->>'conversation_id')::uuid) THEN
                 v_target_conv := NULL;
             END IF;
         END IF;
@@ -392,11 +420,14 @@ BEGIN
             v_attempt_id := gen_random_uuid();
             INSERT INTO ldc_comms.correspondence_attempt(
                 correspondence_attempt_id, attempt_time, direction, correlation_evidence, outcome,
-                correspondence_item_id, staff_actor_id, provider_namespace, external_message_ref
+                correspondence_item_id, staff_actor_id, provider_namespace, external_message_ref,
+                inbound_message, inbound_reply_ref, inbound_conversation_ref, inbound_sender
             ) VALUES (
                 v_attempt_id, v_now, 'inbound',
                 coalesce(nullif(v_evidence, ''), 'unmatched_or_ambiguous'), 'pending_manual_review',
-                NULL, v_hist, v_namespace, v_ext_ref
+                NULL, v_hist, v_namespace, v_ext_ref,
+                p_body->>'message', p_body->>'in_reply_to_ref',
+                (p_body->>'conversation_id')::uuid, p_body->>'external_correspondent'
             );
             RETURN jsonb_build_object(
                 'attempt_id', v_attempt_id, 'outcome', 'pending_manual_review',
@@ -413,16 +444,19 @@ BEGIN
             correspondence_item_id, direction, message, recorded_at, delivery_finding,
             external_correspondent, message_order, conversation_id, handler_actor_id
         ) VALUES (
-            v_item_id, 'inbound', btrim(p_body->>'message'), v_now, 'received',
+            v_item_id, 'inbound', p_body->>'message', v_now, 'received',
             btrim(coalesce(p_body->>'external_correspondent', v_conv.reply_address)),
             v_next_order, v_target_conv, v_hist
         );
         INSERT INTO ldc_comms.correspondence_attempt(
             correspondence_attempt_id, attempt_time, direction, correlation_evidence, outcome,
-            correspondence_item_id, staff_actor_id, provider_namespace, external_message_ref
+            correspondence_item_id, staff_actor_id, provider_namespace, external_message_ref,
+            inbound_message, inbound_reply_ref, inbound_conversation_ref, inbound_sender
         ) VALUES (
             v_attempt_id, v_now, 'inbound', v_evidence, 'matched',
-            v_item_id, v_hist, v_namespace, v_ext_ref
+            v_item_id, v_hist, v_namespace, v_ext_ref,
+            p_body->>'message', p_body->>'in_reply_to_ref',
+            (p_body->>'conversation_id')::uuid, p_body->>'external_correspondent'
         );
         UPDATE ldc_comms.contact_conversation SET handling_stage = 'in_progress'
         WHERE contact_conversation_id = v_target_conv AND handling_stage IN ('awaiting_reply', 'open');
@@ -439,6 +473,9 @@ BEGIN
                 'provider_namespace', a.provider_namespace,
                 'external_message_ref', a.external_message_ref,
                 'correlation_evidence', a.correlation_evidence,
+                'message', a.inbound_message,
+                'in_reply_to_ref', a.inbound_reply_ref,
+                'conversation_id', a.inbound_conversation_ref,
                 'outcome', a.outcome
             ) ORDER BY a.attempt_time DESC, a.correspondence_attempt_id DESC)
             FROM ldc_comms.correspondence_attempt a
@@ -458,12 +495,16 @@ BEGIN
         );
         IF coalesce(p_body->>'resolution', 'attach') = 'dismiss' THEN
             UPDATE ldc_comms.correspondence_attempt
-            SET outcome = 'dismissed', staff_actor_id = v_hist
+            SET outcome = 'dismissed', resolver_actor_id = v_hist, resolved_at = v_now,
+                resolution_note = p_body->>'message'
             WHERE correspondence_attempt_id = v_attempt_id;
             RETURN jsonb_build_object('attempt_id', v_attempt_id, 'outcome', 'dismissed');
         END IF;
 
         v_target_conv := (p_body->>'conversation_id')::uuid;
+        IF coalesce(v_attempt.inbound_message, nullif(btrim(p_body->>'message'), '')) IS NULL THEN
+            PERFORM ldc_comms_api.raise_err('invalid_input', '22023');
+        END IF;
         SELECT * INTO v_conv FROM ldc_comms.contact_conversation WHERE contact_conversation_id = v_target_conv FOR UPDATE;
         IF NOT FOUND THEN PERFORM ldc_comms_api.raise_err('not_found'); END IF;
         SELECT coalesce(max(message_order), 0) + 1 INTO v_next_order
@@ -473,11 +514,13 @@ BEGIN
             correspondence_item_id, direction, message, recorded_at, delivery_finding,
             external_correspondent, message_order, conversation_id, handler_actor_id
         ) VALUES (
-            v_item_id, 'inbound', btrim(p_body->>'message'), v_now, 'received_manual',
-            v_conv.reply_address, v_next_order, v_target_conv, v_hist
+            v_item_id, 'inbound', coalesce(v_attempt.inbound_message, btrim(p_body->>'message')),
+            v_attempt.attempt_time, 'received_manual',
+            coalesce(v_attempt.inbound_sender, v_conv.reply_address), v_next_order, v_target_conv, v_hist
         );
         UPDATE ldc_comms.correspondence_attempt
-        SET outcome = 'resolved_manual', correspondence_item_id = v_item_id, staff_actor_id = v_hist
+        SET outcome = 'resolved_manual', correspondence_item_id = v_item_id,
+            resolver_actor_id = v_hist, resolved_at = v_now, resolution_note = p_body->>'message'
         WHERE correspondence_attempt_id = v_attempt_id;
         RETURN jsonb_build_object(
             'attempt_id', v_attempt_id, 'outcome', 'resolved_manual',
@@ -523,6 +566,7 @@ DECLARE
     v_ok boolean;
     v_attempt uuid;
     v_item uuid;
+    v_state text;
 BEGIN
     SELECT (o.protected_payload::jsonb->>'attempt_id')::uuid, (o.protected_payload::jsonb->>'item_id')::uuid
     INTO v_attempt, v_item
@@ -532,15 +576,13 @@ BEGIN
 
     v_ok := ldc_comms_api.finish_job(p_job, p_lease, p_result, p_delay);
     IF v_ok AND v_attempt IS NOT NULL THEN
+        SELECT CASE state WHEN 'retry' THEN 'transient' WHEN 'succeeded' THEN 'delivered' ELSE state END
+        INTO v_state FROM ldc_ops.background_job WHERE job_id = p_job;
         UPDATE ldc_comms.correspondence_attempt
-        SET outcome = CASE WHEN p_result = 'succeeded' THEN 'delivered'
-                           WHEN p_result = 'terminal' THEN 'failed'
-                           ELSE p_result END
+        SET outcome = CASE WHEN v_state = 'suppressed' THEN 'failed' ELSE v_state END
         WHERE correspondence_attempt_id = v_attempt;
         UPDATE ldc_comms.correspondence_item
-        SET delivery_finding = CASE WHEN p_result = 'succeeded' THEN 'delivered'
-                                    WHEN p_result = 'terminal' THEN 'failed'
-                                    ELSE p_result END
+        SET delivery_finding = v_state
         WHERE correspondence_item_id = v_item;
     END IF;
     RETURN v_ok;

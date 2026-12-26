@@ -19,6 +19,7 @@ from app.core.errors import ApiError, error_response, unavailable
 from app.core.logging import configure_request_logging
 from app.db.database import Database
 from app.middleware.http import RequestBoundary
+from app.modules.communications.synthetic_files import SyntheticAnnouncementFiles
 from app.security.authentication import SupabaseAuth
 
 
@@ -37,6 +38,10 @@ def create_app(settings: Settings | None = None, *, auth_transport: httpx.AsyncB
         ) as client:
             app.state.database = database
             app.state.auth = SupabaseAuth(options, client)
+            app.state.announcement_files = None
+            if options.environment == "local" and options.issuer == "https://auth.fixture.invalid/auth/v1":
+                app.state.announcement_files = SyntheticAnnouncementFiles()
+                await app.state.announcement_files.prepare()
             try:
                 yield
             finally:

@@ -1,0 +1,22 @@
+.workspace, .publicWorkspace { display: grid; gap: var(--space-lg); width: 100%; max-width: 68rem; min-width: 0; }
+.publicWorkspace { margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); }
+.workspace h1, .publicWorkspace h1 { font-family: var(--font-serif); font-size: clamp(1.65rem, 4vw, 2.7rem); }
+.card, .group { display: grid; gap: var(--space-md); min-width: 0; overflow-wrap: anywhere; }
+.card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); padding: clamp(.9rem, 3vw, 1.6rem); }
+.group { padding: var(--space-md); border: 1px solid var(--color-border); border-radius: var(--radius-btn); }
+.records { display: grid; gap: var(--space-md); padding: 0; margin: 0; list-style: none; }
+.message { border-block-start: 1px solid var(--color-border); padding-block: var(--space-md); }
+.prose { white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm); }
+.workspace label, .publicWorkspace label { display: grid; gap: var(--space-xs); min-width: 0; }
+.workspace .check, .publicWorkspace .check { display: flex; align-items: center; gap: var(--space-sm); }
+.workspace input:not([type="checkbox"]), .publicWorkspace input:not([type="checkbox"]),
+.workspace select, .workspace textarea, .publicWorkspace textarea {
+  color: inherit; background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-btn); padding: .6rem; width: 100%; min-width: 0; font: inherit;
+}
+.workspace textarea, .publicWorkspace textarea { min-height: 7rem; resize: vertical; }
+.error { color: var(--color-danger); background: var(--color-danger-bg); padding: var(--space-md); border-radius: var(--radius-btn); }
+@media (max-width: 36rem) {
+  .actions > label { flex-basis: 100%; }
+}
