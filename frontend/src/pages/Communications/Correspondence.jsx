@@ -109,6 +109,11 @@ function Conversation({ id, canReply }) {
         {thread.items.map((item) => <li key={item.item_id} className={styles.message}>
           <div>{t(item.direction)} · <time dateTime={item.recorded_at}>{new Date(item.recorded_at).toLocaleString(language)}</time></div>
           <p className={styles.prose} dir="auto">{item.message}</p>
+          {item.external_correspondent && <p dir="auto">{item.external_correspondent}</p>}
+          {item.attempts.filter((attempt) => attempt.resolved_at).map((attempt) => <p key={attempt.attempt_id}>
+            {t(attempt.outcome)} · {new Date(attempt.resolved_at).toLocaleString(language)} · {attempt.resolution_note}
+            {attempt.resolver_actor_id && <> · {t('reviewer')} <bdi>{attempt.resolver_actor_id}</bdi></>}
+          </p>)}
           {item.attempts.flatMap((attempt) => attempt.transport_attempts).map((attempt) =>
             <p key={attempt.number}>{attempt.number}. {t(attempt.outcome)}</p>)}
           {item.delivery_finding && <p>{t(item.delivery_finding)}</p>}
@@ -123,7 +128,7 @@ function Conversation({ id, canReply }) {
           onChange={(event) => setMessage(event.target.value)} /></label>
         <Button type="submit" disabled={reply.busy}>{t('send')}</Button>
       </form>}
-      <Button variant="secondary" onClick={detail.refresh}>{t('retry')}</Button>
+      <Button variant="secondary" onClick={detail.refresh}>{t('refresh')}</Button>
     </article>}
   </>;
 }
@@ -147,7 +152,11 @@ function ManualReview({ canReply }) {
       {reviews.data?.map((item) => <li key={item.attempt_id} className={styles.card}>
         <h2 dir="auto">{item.external_message_ref}</h2>
         <p className={styles.prose} dir="auto">{item.message}</p>
-        <p dir="auto">{item.correlation_evidence}</p>
+        <p dir="auto">{t(item.correlation_evidence)}</p>
+        <p>{t('provider')} <bdi>{item.provider_namespace}</bdi></p>
+        {item.sender && <p>{t('sender')} <bdi>{item.sender}</bdi></p>}
+        {item.in_reply_to_ref && <p>{t('replyRef')} <bdi>{item.in_reply_to_ref}</bdi></p>}
+        {item.conversation_id && <a href={'#/bureau/messages/' + item.conversation_id}>{t('thread')} {item.conversation_id}</a>}
         {canReply && <form className={styles.group} onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
@@ -159,7 +168,7 @@ function ManualReview({ canReply }) {
           <label>{t('note')}<textarea name="note" maxLength={4000} /></label>
           <div className={styles.actions}>
             <Button type="submit" disabled={write.busy}>{t('attach')}</Button>
-            <Button variant="secondary" onClick={() => resolve(item.attempt_id, { resolution: 'dismiss' })}
+            <Button variant="secondary" onClick={(event) => resolve(item.attempt_id, { resolution: 'dismiss', message: event.currentTarget.form.elements.note.value || undefined })}
               disabled={write.busy}>{t('dismiss')}</Button>
           </div>
         </form>}

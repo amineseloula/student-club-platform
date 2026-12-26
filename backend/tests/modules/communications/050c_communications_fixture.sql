@@ -246,3 +246,19 @@ REVOKE ALL ON FUNCTION comms_test.historical_stage(), comms_test.advance_schedul
     comms_test.set_schedule_start(timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION comms_test.historical_stage(), comms_test.advance_schedule(integer),
     comms_test.set_schedule_start(timestamptz) TO ldc_fixture_test;
+
+CREATE FUNCTION comms_test.set_booking_stage(p_stage text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    UPDATE ldc_event.event_registration SET registration_standing=p_stage,
+        confirmed_at=CASE WHEN p_stage='confirmed' THEN now() ELSE confirmed_at END,
+        cancelled_at=CASE WHEN p_stage='cancelled' THEN now() END
+    WHERE event_registration_id='00000000-0000-4000-8000-000000050312';
+$$;
+REVOKE ALL ON FUNCTION comms_test.set_booking_stage(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION comms_test.set_booking_stage(text) TO ldc_fixture_test;
+
+-- Independent reply-exhaustion case. Public intake limits are exercised separately.
+INSERT INTO ldc_comms.contact_conversation
+    (contact_conversation_id, opened_at, subject, contact_name, reply_address, handling_stage)
+VALUES ('00000000-0000-4000-8000-000000093001', now(), 'Exhaustion', 'Synthetic visitor',
+        'retry@example.invalid', 'open');

@@ -226,11 +226,14 @@ async def mark_announcement_read(edition_id: UUID, body: AnnouncementReadUpdate,
 async def list_staff_announcements(
     service: Service,
     _actor: Annotated[Actor, Depends(_requires_any(COMMS_EDIT_PERMISSION, COMMS_PUBLISH_PERMISSION))],
+    before_revision: int | None = Query(default=None, gt=0),
     stage: ReleaseStage | None = None,
     locale: Language = "en",
     limit: int = Query(default=20, ge=1, le=100),
 ):
-    return await service.announcement("list_staff", {"stage": stage, "locale": locale, "limit": limit})
+    return await service.announcement(
+        "list_staff", {"stage": stage, "locale": locale, "limit": limit, "before_revision": before_revision}
+    )
 
 
 @router.get("/staff/announcements/{edition_id}", response_model=StaffAnnouncementDetail)

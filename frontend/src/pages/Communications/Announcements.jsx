@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Button from '../../components/Button/Button';
 import { useAuth } from '../../context/useAuth';
 import { languages } from '../../context/useLocale';
@@ -98,9 +98,15 @@ export function AnnouncementManagement({ params, newDraft = false }) {
   const edit = hasScope(account, commsScopes.edit);
   const publish = hasScope(account, commsScopes.publish);
   const id = params?.id;
-  const listLoad = useCallback((signal) => request('/staff/announcements' + query('', { locale: language }), { signal }), [request, language]);
+  const savedRow = useRef(null);
+  const listLoad = useCallback(async (cursor, signal) => {
+    const rows = await request('/staff/announcements' + query(cursor, { locale: language, limit: 21 }), { signal });
+    const items = rows.slice(0, 20);
+    return { items, next: rows.length > 20 ? 'before_revision=' + items.at(-1).revision_number : '' };
+  }, [request, language]);
   const editLoad = useCallback((signal) => request(`/staff/announcements/${encodeURIComponent(id)}`, { signal }), [request, id]);
-  const list = useResource(listLoad, reload, !id && !newDraft);
+  const list = usePages(listLoad, reload, !id && !newDraft, (page) => page.next);
+  useEffect(() => { savedRow.current?.focus(); }, [params?.saved, list.data]);
   const detail = useResource(editLoad, reload, Boolean(id));
   const write = useMutation(reload);
   const [schedules, setSchedules] = useState({});
@@ -122,16 +128,18 @@ export function AnnouncementManagement({ params, newDraft = false }) {
         onSave={(body) => write.run(id || 'new', body, (payload) => request(
           id ? `/announcements/${id}` : '/announcements',
           id ? patch(body) : post(payload)
-        ), () => { window.location.hash = back; })}
+        ), (saved) => { window.location.hash = back + '/edition/' + saved.edition_id; })}
         busy={write.busy} />}
     </> : <>
       {edit && <Button href="#/bureau/annonces/nouvelle">{t('newDraft')}</Button>}
-      <ResourceState resource={list} empty={!list.data?.length} />
+      <ResourceState resource={list} empty={!list.page?.items.length} />
       <ul className={styles.records}>
-        {list.data?.map((item) => {
+        {list.page?.items.map((item) => {
           const editable = ['draft', 'scheduled'].includes(item.release_stage);
-          return <li key={item.edition_id} className={styles.card}>
+          return <li key={item.edition_id} className={styles.card} tabIndex={-1}
+            ref={params?.saved === item.edition_id ? savedRow : undefined}>
             <h2>{item.editorial_title}</h2>
+            <p>{t('revision')} {item.revision_number} · {item.content?.subject}</p>
             <p>{t(item.release_stage)} {displayDate(item.scheduled_for || item.published_at, language)}</p>
             <div className={styles.actions}>
               {edit && <Button href={`#/bureau/annonces/${item.edition_id}/modifier`} variant="secondary">{t('edit')}</Button>}
@@ -156,6 +164,7 @@ export function AnnouncementManagement({ params, newDraft = false }) {
           </li>;
         })}
       </ul>
+      <ShowMore resource={list} />
     </>}
   </section>;
 }

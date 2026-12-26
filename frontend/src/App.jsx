@@ -112,6 +112,7 @@ const ROUTES = [
   { path: '/bureau/evenements/:id', type: 'board', activePage: 'events', breadcrumbTitle: 'Manage event', component: EventManagePage },
   { path: '/bureau/evenements/:id/modifier', type: 'board', activePage: 'events', breadcrumbTitle: 'Edit event', component: EventFormPage },
   { path: '/bureau/annonces', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit, commsScopes.publish], component: AnnouncementManagement },
+  { path: '/bureau/annonces/edition/:saved', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit, commsScopes.publish], component: AnnouncementManagement },
   { path: '/bureau/annonces/nouvelle', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit], component: AnnouncementManagement, props: { newDraft: true } },
   { path: '/bureau/annonces/:id/modifier', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit], component: AnnouncementManagement },
   { path: '/bureau/membres', type: 'identity', capabilities: [scopes.accounts, scopes.directory], component: DirectoryPage },

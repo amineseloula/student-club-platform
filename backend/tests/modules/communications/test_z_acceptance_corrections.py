@@ -66,6 +66,13 @@ async def test_historical_inquiry_upgrade_preserves_original_message_and_status(
         assert original is None and response.status_code == 404
         return
     conversation = await result(response)
+    history = conversation["items"][0]["attempts"]
+    assert [(a["legacy_outcome"], a["outcome"]) for a in history] == [
+        ("transient", "transient"),
+        ("sent", "uncertain"),
+        ("delivered", "delivered"),
+    ]
+    assert {a["external_message_ref"] for a in history} == {"same-message"}
     assert original == "new" and conversation["handling_stage"] == "open"
     assert [(row["item_id"], row["message"]) for row in conversation["items"]] == [
         (str(fixture_id(92002)), "Original historical message")
@@ -267,6 +274,7 @@ async def test_conflicting_reply_references_preserve_message_and_retry_history(a
                 "in_reply_to_ref": reply["attempt_id"],
                 "conversation_id": second,
                 "message": "Original inbound body",
+                "external_correspondent": "original@example.invalid",
             },
         )
     )
@@ -287,6 +295,8 @@ async def test_conflicting_reply_references_preserve_message_and_retry_history(a
         )
     )
     final = (await result(await api("GET", path, 504)))["items"][-1]
+    assert final["external_correspondent"] == "original@example.invalid"
+    assert final["attempts"][0]["resolver_actor_id"]
     assert final["message"] == "Original inbound body"
     assert final["attempts"][0]["resolution_note"] == "Staff resolution note"
 
