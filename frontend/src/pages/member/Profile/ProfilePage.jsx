@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import MemberLayout from '../../../components/MemberLayout/MemberLayout';
 import { useAuth } from '../../../context/useAuth';
 import { useIdentityCopy } from '../../../context/useIdentityCopy';
+import ProfileImagePanel from './ProfileImagePanel';
+import MediaConsents from './MediaConsents';
 import { workspaceCopy } from '../../Identity/workspaceCopy';
 import styles from './ProfilePage.module.css';
 
@@ -95,6 +97,8 @@ export default function ProfilePage() {
           </div>
           <div className={styles.statCard}><h2>{t.member}</h2><p>{membership}</p><a href="#/membre/adhesion">{copy.membership}</a></div>
           <div className={styles.statCard}><a href="#/membre/compte">{copy.privacy}</a></div>
+          <MediaConsents key={'consent'+user.id} transport={api.content} language={language} />
+          <ProfileImagePanel key={user.id} transport={api.content} language={language} />
           {account.active_membership && <div className={styles.statCard}><a href="#/membre/parametres">{t.interfaceLanguage}</a></div>}
         </aside>
       </div>}

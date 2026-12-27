@@ -187,6 +187,24 @@ class CommunicationsService:
             },
         )
 
+    async def synthetic_attachment(self, edition, asset):
+        if not await self.connection.scalar(
+            text("SELECT to_regprocedure('ldc_comms_api.attachment_bytes(jsonb,uuid,uuid,uuid)') IS NOT NULL")
+        ):
+            return None
+        proof = await self._proof() if self.identity else None
+        return await self._scalar(
+            text("""
+            SELECT ldc_comms_api.attachment_bytes(CAST(:identity AS jsonb),:edition,:asset,CAST(:request AS uuid))
+        """),
+            {
+                "identity": json.dumps(proof) if proof else None,
+                "edition": edition,
+                "asset": asset,
+                "request": self.correlation_id,
+            },
+        )
+
     async def preferences(self, operation: str, body: dict | None = None, *, write: bool = False):
         proof = await self._proof(operation="comms.preferences.put" if write else None)
         return await self._scalar(

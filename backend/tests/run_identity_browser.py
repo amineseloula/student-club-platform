@@ -33,10 +33,15 @@ async def checked_settings(frontend_port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--communications", action="store_true")
+    parser.add_argument("--content", action="store_true")
     args = parser.parse_args()
     subjects = (1, 2, 501, 504, 506) if args.communications else SUBJECTS
     frontend_port = 4180 if args.communications else FRONTEND_PORT
     specification = "communications-live.spec.js" if args.communications else "identity-live.spec.js"
+    if args.content:
+        subjects = (1, 601, 604, 606)
+        frontend_port = 4181
+        specification = "content-live.spec.js"
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     settings = asyncio.run(checked_settings(frontend_port))
@@ -76,7 +81,7 @@ def main():
                 LDC_A7_FRONTEND_PORT=str(frontend_port),
                 LDC_A7_SESSIONS=json.dumps({str(subject): provider.token(subject) for subject in subjects}),
             )
-            if args.communications:
+            if args.communications or args.content:
                 worker = subprocess.Popen(
                     [sys.executable, "-B", "-m", "app.workers"],
                     cwd=ROOT / "backend",

@@ -23,6 +23,7 @@ export function createIdentityApi(auth, baseUrl = '', fetcher = globalThis.fetch
         signal: options.signal,
         cache: 'no-store',
         headers: {
+          ...(options.requestKey && { 'Idempotency-Key': options.requestKey }),
           ...(token && { Authorization: `Bearer ${token}` }),
           ...(options.body && { 'Content-Type': 'application/json' }),
         },
@@ -60,6 +61,7 @@ export function createIdentityApi(auth, baseUrl = '', fetcher = globalThis.fetch
   return {
     forSubject: (subject) => createIdentityApi(auth, baseUrl, fetcher, subject),
     communications: request,
+    content: request,
     packageA: (subject) => createPackageAApi((path, options) => {
       if (!subject) throw new IdentityError('unauthenticated', 401);
       return request(path, { ...options, subject });

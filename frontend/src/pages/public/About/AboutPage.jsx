@@ -1,5 +1,6 @@
 import aboutCampfire from '../../../assets/home/about-campfire.jpg';
 import { ABOUT_PILLARS } from '../../../mocks/publicData';
+import ManagedContent from '../ManagedContent';
 import PublicLeadership from '../../Identity/PublicLeadership';
 import styles from './AboutPage.module.css';
 
@@ -125,28 +126,7 @@ export default function AboutPage() {
       {/* 3. Full-width Dark Navy Mission & Vision */}
       <section className={styles.missionSection}>
         <div className={styles.container}>
-          <div className={styles.missionInner}>
-            <span className={styles.missionEyebrow}>MISSION &amp; VISION</span>
-            <h2 className={styles.missionTitle}>
-              Faire de la vie étudiante une aventure collective, ouverte et mémorable.
-            </h2>
-            <div className={styles.missionColumns}>
-              <div className={styles.missionCard}>
-                <h3>Notre mission</h3>
-                <p>
-                  Créer des parenthèses accessibles où chaque étudiant, quelle que soit sa promo, peut découvrir son
-                  territoire, pratiquer un sport, partager sa créativité et tisser des liens durables.
-                </p>
-              </div>
-              <div className={styles.missionCard}>
-                <h3>Notre vision</h3>
-                <p>
-                  Bâtir à l&apos;ESTIN une communauté bienveillante et autonome qui valorise l&apos;entraide, le respect
-                  de la nature et l&apos;équilibre humain tout au long du parcours universitaire.
-                </p>
-              </div>
-            </div>
-          </div>
+          {['about','mission','objectives'].map(section => <ManagedContent key={section} kind="section" section={section} compact />)}
         </div>
       </section>
 
@@ -189,6 +169,7 @@ export default function AboutPage() {
             </p>
           </div>
 
+          <ManagedContent kind="partner_presentation" compact />
           <PublicLeadership className={styles.teamGrid} cardClass={styles.teamCard} avatarClass={styles.avatar}
             nameClass={styles.memberName} roleClass={styles.memberRole} />
         </div>

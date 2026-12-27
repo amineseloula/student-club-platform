@@ -122,7 +122,7 @@ def create_app(settings: Settings | None = None, *, auth_transport: httpx.AsyncB
         allow_origins=list(options.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
         expose_headers=["X-Request-ID", "Server-Timing"],
     )
     return RequestBoundary(cors, options)

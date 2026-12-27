@@ -195,6 +195,12 @@ async def download_announcement_attachment(
         await svc.announcement("check_attachment", {"edition_id": str(edition_id), "asset_id": str(asset_id)})
     files = request.app.state.announcement_files
     asset = files.fetch_authorized(asset_id) if files else None
+    if asset is None and files is not None:
+        import base64
+
+        stored = await svc.synthetic_attachment(edition_id, asset_id)
+        if stored:
+            asset = (base64.b64decode(stored["data"]), stored["mime"])
     if asset is None:
         raise ApiError(404, "not_found", "The requested attachment is unavailable.")
     content, media_type = asset

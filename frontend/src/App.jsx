@@ -15,6 +15,7 @@ import PublicEventsPage from './pages/public/Events/PublicEventsPage';
 import PublicEventDetailsPage from './pages/public/EventDetails/PublicEventDetailsPage';
 import NewsListPage from './pages/public/News/NewsListPage';
 import NewsDetailPage from './pages/public/NewsDetail/NewsDetailPage';
+import ManagedContent from './pages/public/ManagedContent';
 import GalleryPage from './pages/public/Gallery/GalleryPage';
 import PrivacyPolicyPage from './pages/public/PrivacyPolicy/PrivacyPolicyPage';
 
@@ -24,6 +25,7 @@ import EventsListPage from './pages/board/EventsList/EventsListPage';
 import EventFormPage from './pages/board/EventForm/EventFormPage';
 import EventManagePage from './pages/board/EventManage/EventManagePage';
 import BudgetPage from './pages/board/Budget/BudgetPage';
+import ContentMediaWorkspace from './pages/board/ContentMedia/ContentMediaWorkspace';
 import MemberLayout from './components/MemberLayout/MemberLayout';
 import MemberDashboard from './pages/member/Dashboard/MemberDashboard';
 import MyEventsPage from './pages/member/MyEvents/MyEventsPage';
@@ -34,6 +36,7 @@ import AttendanceCertificatePage from './pages/member/AttendanceCertificate/Atte
 import { AnnouncementFeed, AnnouncementManagement, PublicAnnouncements } from './pages/Communications/Announcements';
 import { ContactInquiry, StaffCorrespondence } from './pages/Communications/Correspondence';
 import { NotificationHistory, NotificationPreferences } from './pages/Communications/Notifications';
+import { contentScopes } from './services/contentApi';
 import { commsScopes } from './pages/Communications/communicationState';
 import ProfilePage from './pages/member/Profile/ProfilePage';
 import SettingsPage from './pages/member/Settings/SettingsPage';
@@ -78,6 +81,7 @@ const ROUTES = [
   { path: '/evenements/:id', type: 'public', component: PublicEventDetailsPage },
   { path: '/actualites', type: 'public', component: NewsListPage },
   { path: '/actualites/:id', type: 'public', component: NewsDetailPage },
+  { path: '/galerie/:id', type: 'public', component: GalleryPage },
   { path: '/galerie', type: 'public', component: GalleryPage },
   { path: '/contact', type: 'public', component: ContactInquiry },
   { path: '/annonces', type: 'public', component: PublicAnnouncements },
@@ -111,6 +115,7 @@ const ROUTES = [
   { path: '/bureau/evenements/nouveau', type: 'board', activePage: 'events', breadcrumbTitle: 'New event', component: EventFormPage },
   { path: '/bureau/evenements/:id', type: 'board', activePage: 'events', breadcrumbTitle: 'Manage event', component: EventManagePage },
   { path: '/bureau/evenements/:id/modifier', type: 'board', activePage: 'events', breadcrumbTitle: 'Edit event', component: EventFormPage },
+  { path: '/bureau/contenu-media', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
   { path: '/bureau/annonces', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit, commsScopes.publish], component: AnnouncementManagement },
   { path: '/bureau/annonces/edition/:saved', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit, commsScopes.publish], component: AnnouncementManagement },
   { path: '/bureau/annonces/nouvelle', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit], component: AnnouncementManagement, props: { newDraft: true } },
@@ -128,9 +133,9 @@ const ROUTES = [
   { path: '/bureau/messages/revision', type: 'communicationsStaff', activePage: 'messages', capabilities: [commsScopes.readInbox], component: StaffCorrespondence, props: { review: true } },
   { path: '/bureau/messages/:id', type: 'communicationsStaff', activePage: 'messages', capabilities: [commsScopes.readInbox], component: StaffCorrespondence },
   { path: '/bureau/verifications', type: 'boardVerification' },
-  { path: '/bureau/actualites', type: 'admin', adminPage: 'actualites', breadcrumbTitle: 'Actualités du site' },
-  { path: '/bureau/galerie', type: 'admin', adminPage: 'galerie', breadcrumbTitle: 'Galerie du site' },
-  { path: '/bureau/pages', type: 'admin', adminPage: 'pages-site', breadcrumbTitle: 'Pages du site' },
+  { path: '/bureau/actualites', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
+  { path: '/bureau/galerie', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
+  { path: '/bureau/pages', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
   { path: '/bureau/activite', type: 'identity', capabilities: [scopes.audit], component: AuditPage },
   { path: '/bureau/rapport', type: 'admin', adminPage: 'rapport-annuel', breadcrumbTitle: 'Rapport annuel' },
   { path: '/bureau/parametres', type: 'identity', capabilities: [scopes.clubSettings], component: ClubSettingsPage },
@@ -203,6 +208,7 @@ function AppContent() {
         onLoginClick={() => openLoginModal()}
         onJoinClick={() => openJoinModal()}
       >
+        {normalizedPath === '/contact' && <ManagedContent kind="section" section="contact" compact />}
         <PageComponent params={matched.params} onRequireAuth={openLoginModal} />
       </PublicLayout>
     );
@@ -215,7 +221,7 @@ function AppContent() {
     screen = <RequireAccount capabilities={matched.route.capabilities} strong={Boolean(matched.route.capabilities)}>
       <PageComponent key={normalizedPath} params={matched.params} />
     </RequireAccount>;
-  } else if (matched.route.type === 'communicationsStaff') {
+  } else if (['communicationsStaff', 'contentStaff'].includes(matched.route.type)) {
     const StaffPage = matched.route.component;
     screen = <RequireAccount capabilities={matched.route.capabilities}>
       <BoardLayout activePage={matched.route.activePage}>

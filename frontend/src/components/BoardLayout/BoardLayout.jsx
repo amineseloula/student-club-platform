@@ -6,15 +6,13 @@ import { workspaceCopy } from '../../pages/Identity/workspaceCopy';
 import { completionCopy } from '../../pages/Identity/completionCopy';
 import { hasScope, scopes } from '../../pages/Identity/workspaceHooks';
 import { useCommsCopy } from '../../pages/Communications/communicationCopy';
+import { contentScopes } from '../../services/contentApi';
 import { commsScopes } from '../../pages/Communications/communicationState';
 
 const BOARD_NAV_ITEMS = [
   { id: 'overview',      label: 'Overview',         href: '#/bureau',               icon: <Icon name="home" /> },
   { id: 'events',        label: 'Events',           href: '#/bureau/evenements',    icon: <Icon name="calendar" /> },
   { id: 'budget',        label: 'Budget',           href: '#/bureau/budget',        icon: <Icon name="wallet" /> },
-  { id: 'news',          label: 'Site news',        href: '#/bureau/actualites',    icon: <Icon name="pencil" /> },
-  { id: 'gallery',       label: 'Site gallery',     href: '#/bureau/galerie',       icon: <Icon name="upload" /> },
-  { id: 'pages',         label: 'Site pages',       href: '#/bureau/pages',         icon: <Icon name="file" /> },
 ];
 
 const BOARD_SIDEBAR = {
@@ -50,6 +48,9 @@ export default function BoardLayout({ activePage = 'overview', breadcrumbTitle =
     [scopes.privacy, 'privacy', copy.privacyQueue, 'confidentialite', 'file'],
   ];
   const navItems = [...BOARD_NAV_ITEMS];
+  if (contentScopes.some((scope) => hasScope(account, scope))) {
+    navItems.push({ id: 'content', label: 'CMS & Media', href: '#/bureau/contenu-media', icon: <Icon name="pencil" /> });
+  }
   if ([commsScopes.edit, commsScopes.publish].some((scope) => hasScope(account, scope))) {
     navItems.push({ id: 'announcements', label: comms('manage'), href: '#/bureau/annonces', icon: <Icon name="megaphone" /> });
   }
