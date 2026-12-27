@@ -15,8 +15,8 @@ import PublicEventsPage from './pages/public/Events/PublicEventsPage';
 import PublicEventDetailsPage from './pages/public/EventDetails/PublicEventDetailsPage';
 import NewsListPage from './pages/public/News/NewsListPage';
 import NewsDetailPage from './pages/public/NewsDetail/NewsDetailPage';
+import ManagedContent from './pages/public/ManagedContent';
 import GalleryPage from './pages/public/Gallery/GalleryPage';
-import ContactPage from './pages/public/Contact/ContactPage';
 import PrivacyPolicyPage from './pages/public/PrivacyPolicy/PrivacyPolicyPage';
 
 // Board Pages (including Page 52 – Contact Messages Inbox)
@@ -24,10 +24,7 @@ import BoardDashboard from './pages/board/Dashboard/BoardDashboard';
 import EventsListPage from './pages/board/EventsList/EventsListPage';
 import EventFormPage from './pages/board/EventForm/EventFormPage';
 import EventManagePage from './pages/board/EventManage/EventManagePage';
-import AnnouncementsListPage from './pages/board/AnnouncementsList/AnnouncementsListPage';
-import AnnouncementFormPage from './pages/board/AnnouncementForm/AnnouncementFormPage';
 import BudgetPage from './pages/board/Budget/BudgetPage';
-import ContactMessagesPage from './pages/board/ContactMessages/ContactMessagesPage';
 import ContentMediaWorkspace from './pages/board/ContentMedia/ContentMediaWorkspace';
 import MemberLayout from './components/MemberLayout/MemberLayout';
 import MemberDashboard from './pages/member/Dashboard/MemberDashboard';
@@ -36,9 +33,11 @@ import EventDetailsPage from './pages/member/EventDetails/EventDetailsPage';
 import MyQrCodePage from './pages/member/MyQrCode/MyQrCodePage';
 import EventFeedbackPage from './pages/member/EventFeedback/EventFeedbackPage';
 import AttendanceCertificatePage from './pages/member/AttendanceCertificate/AttendanceCertificatePage';
-import AnnouncementsPage from './pages/member/Announcements/AnnouncementsPage';
-import AnnouncementDetailPage from './pages/member/AnnouncementDetail/AnnouncementDetailPage';
-import NotificationsPage from './pages/member/Notifications/NotificationsPage';
+import { AnnouncementFeed, AnnouncementManagement, PublicAnnouncements } from './pages/Communications/Announcements';
+import { ContactInquiry, StaffCorrespondence } from './pages/Communications/Correspondence';
+import { NotificationHistory, NotificationPreferences } from './pages/Communications/Notifications';
+import { contentScopes } from './services/contentApi';
+import { commsScopes } from './pages/Communications/communicationState';
 import ProfilePage from './pages/member/Profile/ProfilePage';
 import SettingsPage from './pages/member/Settings/SettingsPage';
 import RegistrationConfirmedPage from './pages/member/RegistrationConfirmed/RegistrationConfirmedPage';
@@ -55,11 +54,8 @@ import { scopes } from './pages/Identity/workspaceHooks';
 import StatusPage from './pages/Status/StatusPage';
 
 const MEMBER_PAGES_WITH_LAYOUT = new Set([
-  AnnouncementsPage,
-  AnnouncementDetailPage,
   EventFeedbackPage,
   AttendanceCertificatePage,
-  NotificationsPage,
   ProfilePage,
   SettingsPage,
   RegistrationConfirmedPage,
@@ -85,8 +81,11 @@ const ROUTES = [
   { path: '/evenements/:id', type: 'public', component: PublicEventDetailsPage },
   { path: '/actualites', type: 'public', component: NewsListPage },
   { path: '/actualites/:id', type: 'public', component: NewsDetailPage },
+  { path: '/galerie/:id', type: 'public', component: GalleryPage },
   { path: '/galerie', type: 'public', component: GalleryPage },
-  { path: '/contact', type: 'public', component: ContactPage },
+  { path: '/contact', type: 'public', component: ContactInquiry },
+  { path: '/annonces', type: 'public', component: PublicAnnouncements },
+  { path: '/annonces/:id', type: 'public', component: PublicAnnouncements },
   { path: '/confidentialite', type: 'public', component: PrivacyPolicyPage },
 
   // Member area (Pages 18–28 and 53)
@@ -97,9 +96,10 @@ const ROUTES = [
   { path: '/membre/evenements/:id/avis', type: 'member', activePage: 'events', breadcrumbTitle: 'Avis sur l’événement', component: EventFeedbackPage },
   { path: '/membre/evenements/:id/attestation', type: 'member', activePage: 'events', breadcrumbTitle: 'Attestation de présence', component: AttendanceCertificatePage },
   { path: '/membre/inscription-confirme', type: 'member', activePage: 'events', breadcrumbTitle: 'Inscription confirmée', component: RegistrationConfirmedPage },
-  { path: '/membre/annonces', type: 'member', activePage: 'announcements', breadcrumbTitle: 'Annonces', component: AnnouncementsPage },
-  { path: '/membre/annonces/:id', type: 'member', activePage: 'announcements', breadcrumbTitle: 'Annonce', component: AnnouncementDetailPage },
-  { path: '/membre/notifications', type: 'member', activePage: 'notifications', breadcrumbTitle: 'Notifications', component: NotificationsPage },
+  { path: '/membre/annonces', type: 'member', allowNonmember: true, activePage: 'announcements', component: AnnouncementFeed },
+  { path: '/membre/annonces/:id', type: 'member', allowNonmember: true, activePage: 'announcements', component: AnnouncementFeed },
+  { path: '/membre/notifications', type: 'member', allowNonmember: true, activePage: 'notifications', component: NotificationHistory },
+  { path: '/membre/notifications/preferences', type: 'member', allowNonmember: true, activePage: 'notifications', component: NotificationPreferences },
   { path: '/membre/profil', type: 'member', activePage: 'profile', breadcrumbTitle: 'Mon profil', component: ProfilePage },
   { path: '/membre/verification', type: 'studentVerification' },
   { path: '/membre/adhesion', type: 'identity', component: MembershipPage },
@@ -115,10 +115,11 @@ const ROUTES = [
   { path: '/bureau/evenements/nouveau', type: 'board', activePage: 'events', breadcrumbTitle: 'New event', component: EventFormPage },
   { path: '/bureau/evenements/:id', type: 'board', activePage: 'events', breadcrumbTitle: 'Manage event', component: EventManagePage },
   { path: '/bureau/evenements/:id/modifier', type: 'board', activePage: 'events', breadcrumbTitle: 'Edit event', component: EventFormPage },
-  { path: '/bureau/annonces', type: 'board', activePage: 'announcements', breadcrumbTitle: 'Announcements', component: AnnouncementsListPage },
-  { path: '/bureau/annonces/nouvelle', type: 'board', activePage: 'announcements', breadcrumbTitle: 'New announcement', component: AnnouncementFormPage },
-  { path: '/bureau/annonces/:id/modifier', type: 'board', activePage: 'announcements', breadcrumbTitle: 'Edit announcement', component: AnnouncementFormPage },
-  { path: '/bureau/contenu-media', type: 'board', activePage: 'content', breadcrumbTitle: 'CMS & Médias', component: ContentMediaWorkspace },
+  { path: '/bureau/contenu-media', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
+  { path: '/bureau/annonces', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit, commsScopes.publish], component: AnnouncementManagement },
+  { path: '/bureau/annonces/edition/:saved', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit, commsScopes.publish], component: AnnouncementManagement },
+  { path: '/bureau/annonces/nouvelle', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit], component: AnnouncementManagement, props: { newDraft: true } },
+  { path: '/bureau/annonces/:id/modifier', type: 'communicationsStaff', activePage: 'announcements', capabilities: [commsScopes.edit], component: AnnouncementManagement },
   { path: '/bureau/membres', type: 'identity', capabilities: [scopes.accounts, scopes.directory], component: DirectoryPage },
   { path: '/bureau/membres/:id', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
   { path: '/bureau/candidatures', type: 'identity', capabilities: [scopes.membership], component: MembershipReviewPage },
@@ -128,11 +129,13 @@ const ROUTES = [
   { path: '/bureau/comptes', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
   { path: '/bureau/comptes/:id', type: 'identity', capabilities: [scopes.accounts], component: LifecyclePage },
   { path: '/bureau/budget', type: 'board', activePage: 'budget', breadcrumbTitle: 'Budget', component: BudgetPage },
-  { path: '/bureau/messages', type: 'board', activePage: 'messages', breadcrumbTitle: 'Contact messages', component: ContactMessagesPage },
+  { path: '/bureau/messages', type: 'communicationsStaff', activePage: 'messages', capabilities: [commsScopes.readInbox], component: StaffCorrespondence },
+  { path: '/bureau/messages/revision', type: 'communicationsStaff', activePage: 'messages', capabilities: [commsScopes.readInbox], component: StaffCorrespondence, props: { review: true } },
+  { path: '/bureau/messages/:id', type: 'communicationsStaff', activePage: 'messages', capabilities: [commsScopes.readInbox], component: StaffCorrespondence },
   { path: '/bureau/verifications', type: 'boardVerification' },
-  { path: '/bureau/actualites', type: 'admin', adminPage: 'actualites', breadcrumbTitle: 'Actualités du site' },
-  { path: '/bureau/galerie', type: 'admin', adminPage: 'galerie', breadcrumbTitle: 'Galerie du site' },
-  { path: '/bureau/pages', type: 'admin', adminPage: 'pages-site', breadcrumbTitle: 'Pages du site' },
+  { path: '/bureau/actualites', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
+  { path: '/bureau/galerie', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
+  { path: '/bureau/pages', type: 'contentStaff', activePage: 'content', capabilities: contentScopes, component: ContentMediaWorkspace },
   { path: '/bureau/activite', type: 'identity', capabilities: [scopes.audit], component: AuditPage },
   { path: '/bureau/rapport', type: 'admin', adminPage: 'rapport-annuel', breadcrumbTitle: 'Rapport annuel' },
   { path: '/bureau/parametres', type: 'identity', capabilities: [scopes.clubSettings], component: ClubSettingsPage },
@@ -205,6 +208,7 @@ function AppContent() {
         onLoginClick={() => openLoginModal()}
         onJoinClick={() => openJoinModal()}
       >
+        {normalizedPath === '/contact' && <ManagedContent kind="section" section="contact" compact />}
         <PageComponent params={matched.params} onRequireAuth={openLoginModal} />
       </PublicLayout>
     );
@@ -216,6 +220,13 @@ function AppContent() {
     const PageComponent = matched.route.component;
     screen = <RequireAccount capabilities={matched.route.capabilities} strong={Boolean(matched.route.capabilities)}>
       <PageComponent key={normalizedPath} params={matched.params} />
+    </RequireAccount>;
+  } else if (['communicationsStaff', 'contentStaff'].includes(matched.route.type)) {
+    const StaffPage = matched.route.component;
+    screen = <RequireAccount capabilities={matched.route.capabilities}>
+      <BoardLayout activePage={matched.route.activePage}>
+        <StaffPage key={normalizedPath} params={matched.params} {...matched.route.props} />
+      </BoardLayout>
     </RequireAccount>;
   } else if (matched.route.type === 'board') {
     const BoardPageComponent = matched.route.component;
@@ -248,7 +259,7 @@ function AppContent() {
         {memberPage}
       </MemberLayout>
     );
-    screen = <RequireAccount member={MemberPageComponent !== ProfilePage}>{screen}</RequireAccount>;
+    screen = <RequireAccount member={!matched.route.allowNonmember && MemberPageComponent !== ProfilePage}>{screen}</RequireAccount>;
   } else if (matched.route.type === 'admin') {
     const adminPageMap = {};
     screen = <RequireBoardAuth onOpenLogin={openLoginModal}>

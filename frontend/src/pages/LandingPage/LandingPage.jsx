@@ -3,9 +3,8 @@ import styles from './LandingPage.module.css';
 import Navbar from '../../components/Navbar/Navbar';
 import Footer from '../../components/Footer/Footer';
 import EventCard from '../../components/EventCard/EventCard';
-import NewsCard from '../../components/NewsCard/NewsCard';
-import GalleryLightbox from '../../components/GalleryLightbox/GalleryLightbox';
 import { navigate } from '../../router/hashRouter';
+import ManagedContent from '../public/ManagedContent';
 import PublicLeadership from '../Identity/PublicLeadership';
 
 import clubLogo from '../../assets/logo.jpg';
@@ -14,7 +13,6 @@ import volleyballLg from '../../assets/member/volleyball-lg.jpg';
 import soireeThumb from '../../assets/member/soiree-thumb.jpg';
 import heroFriends from '../../assets/home/hero-friends.jpg';
 import aboutCampfire from '../../assets/home/about-campfire.jpg';
-import galleryWaterfall from '../../assets/home/gallery-waterfall.jpg';
 
 const STATS = [
   { value: '2020', label: 'Année de création' },
@@ -68,100 +66,14 @@ const UPCOMING_EVENTS = [
   },
 ];
 
-const LATEST_NEWS = [
-  {
-    id: 'nouvelle-saison',
-    date: '18 AVRIL 2025',
-    category: 'VIE DU CLUB',
-    title: "Une nouvelle saison, la même envie d'explorer",
-    excerpt:
-      'Nouveaux itinéraires, ateliers en plein air et sorties de printemps : découvrez le programme préparé par le bureau.',
-    image: heroFriends,
-    fullText: [
-      "Cette nouvelle saison s'ouvre avec la même conviction qui anime le LDC depuis 2020 : offrir aux étudiants de l'ESTIN un espace vivant pour respirer, découvrir la région et tisser des amitiés sincères.",
-      "Au programme des prochaines semaines : l'expédition au Lac Noir dans le massif de l'Akfadou, le grand tournoi inter-promos de volleyball et nos veillées musicales face à la mer.",
-      'Les inscriptions ouvrent progressivement pour chaque sortie directement au stand du club ou auprès des membres du bureau.'
-    ],
-  },
-  {
-    id: 'retour-soiree',
-    date: '11 AVRIL 2025',
-    category: 'RÉCIT',
-    title: 'Retour sur notre soirée musique',
-    excerpt:
-      'Plus de soixante étudiants réunis autour du feu pour une parenthèse acoustique inoubliable sous les étoiles.',
-    image: soireeThumb,
-    fullText: [
-      'Vendredi dernier, les guitares, percussions et chants étudiants ont résonné jusque tard dans la nuit lors de notre veillée mensuelle.',
-      "Entre boissons chaudes et discussions spontanées, nouveaux arrivants et anciens du club ont partagé un moment simple et chaleureux loin de la pression des examens.",
-      'Merci à tous les musiciens bénévoles et à notre équipe logistique pour cette belle réussite.'
-    ],
-  },
-  {
-    id: 'tournoi-volleyball',
-    date: '04 AVRIL 2025',
-    category: 'SPORT',
-    title: 'Le tournoi de volleyball revient',
-    excerpt:
-      'Formez vos équipes de six joueurs et venez défendre vos couleurs lors du rendez-vous sportif du mois de mai.',
-    image: volleyballLg,
-    fullText: [
-      'Le traditionnel tournoi de printemps du LDC fait son grand retour sur le terrain du campus ESTIN le samedi 3 mai.',
-      'Que vous soyez compétiteur aguerri ou simplement là pour l’ambiance, l’événement est ouvert gratuitement à tous les étudiants.',
-      'Inscrivez votre équipe avant le 30 avril pour garantir votre créneau dans le tableau.'
-    ],
-  },
-];
-
-const GALLERY_ITEMS = [
-  {
-    id: 'kefrida',
-    image: galleryWaterfall,
-    caption: 'Cascade de Kefrida',
-    location: 'Sortie printemps · Béjaïa',
-    tiltClass: 'polaroidOne',
-  },
-  {
-    id: 'estin-volley',
-    image: volleyballLg,
-    caption: 'Tournoi ESTIN',
-    location: 'Campus Amizour',
-    tiltClass: 'polaroidTwo',
-  },
-  {
-    id: 'akfadou-night',
-    image: soireeThumb,
-    caption: 'Veillée Akfadou',
-    location: 'Nuit sous les pins',
-    tiltClass: 'polaroidThree',
-  },
-  {
-    id: 'campfire-circle',
-    image: aboutCampfire,
-    caption: 'Autour du feu',
-    location: 'Pause conviviale en forêt',
-    tiltClass: 'polaroidFour',
-  },
-  {
-    id: 'lac-noir-2024',
-    image: lacLg,
-    caption: 'Lac Noir, 2024',
-    location: 'Massif de l’Akfadou',
-    tiltClass: 'polaroidFive',
-  },
-];
-
 export default function LandingPage({ onLoginClick, onJoinClick }) {
-  const [lightboxIndex, setLightboxIndex] = useState(null);
-  const [activeArticle, setActiveArticle] = useState(null);
   const [infoModal, setInfoModal] = useState(null);
 
   useEffect(() => {
-    if (!activeArticle && !infoModal) return undefined;
+    if (!infoModal) return undefined;
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        setActiveArticle(null);
         setInfoModal(null);
       }
     };
@@ -174,7 +86,7 @@ export default function LandingPage({ onLoginClick, onJoinClick }) {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [activeArticle, infoModal]);
+  }, [infoModal]);
 
   const openJoinModal = () => {
     setInfoModal({
@@ -223,6 +135,8 @@ export default function LandingPage({ onLoginClick, onJoinClick }) {
       <Navbar activePath="/" onLoginClick={handleLoginTrigger} onJoinClick={handleJoinTrigger} />
 
       <main className={styles.mainContent}>
+        <ManagedContent kind="section" section="home" compact />
+        <ManagedContent kind="faq" compact />
         {/* ── B. HERO SECTION ── */}
         <section className={styles.heroSection} id="accueil">
           <div className={styles.heroDecorRing} aria-hidden="true" />
@@ -404,15 +318,7 @@ export default function LandingPage({ onLoginClick, onJoinClick }) {
               <h2 className={styles.sectionTitle}>Les dernières nouvelles</h2>
             </div>
 
-            <div className={styles.cardsGridThree}>
-              {LATEST_NEWS.map((article) => (
-                <NewsCard
-                  key={article.id}
-                  article={article}
-                  onReadMore={(item) => navigate(`/actualites/${item.id}`)}
-                />
-              ))}
-            </div>
+            <ManagedContent kind="journal" compact />
           </div>
         </section>
 
@@ -428,27 +334,7 @@ export default function LandingPage({ onLoginClick, onJoinClick }) {
               <h2 className={styles.sectionTitle}>Les instants qu&apos;on garde.</h2>
             </div>
 
-            <div className={styles.polaroidStrip}>
-              {GALLERY_ITEMS.map((item, index) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`${styles.polaroidCard} ${styles[item.tiltClass]}`}
-                  onClick={() => setLightboxIndex(index)}
-                  aria-label={`Agrandir la photo : ${item.caption}`}
-                >
-                  <span className={styles.polaroidImgWrap}>
-                    <img
-                      src={item.image}
-                      alt={item.caption}
-                      className={styles.polaroidImg}
-                      loading="lazy"
-                    />
-                  </span>
-                  <span className={styles.polaroidCaption}>{item.caption}</span>
-                </button>
-              ))}
-            </div>
+            <ManagedContent kind="album" compact />
           </div>
         </section>
 
@@ -500,54 +386,6 @@ export default function LandingPage({ onLoginClick, onJoinClick }) {
       </main>
 
       <Footer onLoginClick={handleLoginTrigger} onJoinClick={handleJoinTrigger} />
-
-      {/* Gallery Lightbox */}
-      <GalleryLightbox
-        items={GALLERY_ITEMS}
-        activeIndex={lightboxIndex}
-        onClose={() => setLightboxIndex(null)}
-        onSelect={setLightboxIndex}
-      />
-
-      {/* Article Reader Modal */}
-      {activeArticle && (
-        <div
-          className={styles.modalBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="article-modal-title"
-          onClick={() => setActiveArticle(null)}
-        >
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className={styles.modalClose}
-              onClick={() => setActiveArticle(null)}
-              aria-label="Fermer l'article"
-            >
-              ×
-            </button>
-            <img
-              src={activeArticle.image}
-              alt={activeArticle.title}
-              className={styles.modalBanner}
-            />
-            <div className={styles.modalBody}>
-              <span className={styles.modalEyebrow}>
-                {activeArticle.date} · {activeArticle.category}
-              </span>
-              <h3 id="article-modal-title" className={styles.modalTitle}>
-                {activeArticle.title}
-              </h3>
-              <div className={styles.modalParagraphs}>
-                {activeArticle.fullText.map((p, idx) => (
-                  <p key={idx}>{p}</p>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Informational Modal (Story / Join / Member Space) */}
       {infoModal && (

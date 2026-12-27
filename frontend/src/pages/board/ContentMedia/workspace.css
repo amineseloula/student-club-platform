@@ -1,0 +1,11 @@
+.cms-workspace { max-width: 65rem; margin: auto; padding: clamp(1rem,3vw,2rem); color: #183c35; }
+.cms-workspace fieldset { border: 0; padding: 0; min-width: 0; }
+.cms-workspace form, .cms-workspace section { display: grid; gap: .7rem; background: white; border: 1px solid #d7dfda; border-radius: .7rem; padding: 1rem; margin: .8rem 0; }
+.cms-workspace label { display: grid; gap: .25rem; max-width: 100%; }
+.cms-workspace input, .cms-workspace select, .cms-workspace textarea { width: 100%; min-width: 0; padding: .45rem; border: 1px solid #84998e; border-radius: .3rem; }
+.cms-workspace input[type=checkbox] { width: auto; justify-self: start; }
+.cms-workspace button { width: fit-content; border: 1px solid #587868; padding: .45rem .8rem; border-radius: .4rem; background: white; color: #214936; cursor: pointer; }
+.cms-workspace button[aria-pressed=true], .cms-workspace button[type=submit] { color: white; background: #23553a; }
+.cms-workspace button:disabled { opacity: .6; }
+.cms-workspace nav { display: flex; flex-wrap: wrap; gap: .4rem; }
+.cms-workspace pre { overflow: auto; }
