@@ -38,7 +38,7 @@ def migration_number(migration):
     return int(migration.name[8:14]) // 100
 
 
-def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
+def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False, comms_fixture_at=55):
     """Choose the baseline and the populated upgrade steps by migration number, never by list position.
 
     Returns (baseline, steps). Each step is ("migrate", files) or ("fixtures", files). A fixture group is
@@ -69,7 +69,7 @@ def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
             (31, [LIFECYCLE_FIXTURE]),
             (32, [CROSS_PACKAGE_FIXTURE]),
             (34, [ACCEPTANCE_FIXTURE]),
-            (55, [COMMS_FIXTURE]),
+            (comms_fixture_at, [COMMS_FIXTURE]),
         ]
     steps = []
     for needed, fixtures in groups:
@@ -118,6 +118,12 @@ def main():
         action="store_true",
         help="Run Package A component tests on 019 with disposable finance doubles",
     )
+    upgrade.add_argument(
+        "--communications-upgrade-from",
+        type=int,
+        choices=(54, 55),
+        help="Exercise registration delivery and publication across a populated Package C cutover",
+    )
     args = parser.parse_args()
     browser = args.identity_browser or args.communications_browser
     if browser and (args.case or args.membership_contract_stubs):
@@ -126,6 +132,12 @@ def main():
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
     migrations = migration_files()
+    forward = args.communications_upgrade_from
+    if forward:
+        if browser or args.case or args.membership_contract_stubs:
+            parser.error("The Package C cutover runs its own worker and lifecycle cases")
+        cutover = {migration_number(m): m for m in migrations if 55 <= migration_number(m) <= 56}
+        migrations = [m for m in migrations if migration_number(m) <= 54]
     if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31, 32, 33}:
         parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
@@ -135,6 +147,7 @@ def main():
         upgrade=args.upgrade,
         upgrade_from=args.upgrade_from,
         stubs=args.membership_contract_stubs,
+        comms_fixture_at=54 if forward else 55,
     )
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
@@ -292,6 +305,11 @@ def main():
                     else:
                         for fixture in files:
                             psql(fixture.read_bytes())
+                if forward:
+                    from communications_upgrade import verify_cutover
+
+                    verify_cutover(forward, cutover, psql, test_env, ROOT / "backend")
+                    return
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")

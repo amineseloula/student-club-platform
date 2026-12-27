@@ -172,3 +172,77 @@ async def test_renewal_keeps_distinct_localized_fact(api):
         page = (await api("GET", "me/notifications", subject, params={"locale": language})).json()
         rows = {row["outcome_description"]: row["content"]["text"] for row in page["items"]}
         assert "membership.approved" in rows and word in rows["membership.renewed"]
+
+
+async def test_exhausted_publication_and_fresh_approval(api, catalog, comms_worker_db):
+    async def approve(path, delay, actor=501):
+        return await api(
+            "POST",
+            path + "/schedule-approvals",
+            actor,
+            json={
+                "scheduled_for": (utc_now() + timedelta(seconds=delay)).isoformat(),
+                "idempotency_key": str(uuid4()),
+            },
+        )
+
+    async def state(approval):
+        async with catalog.connect() as conn:
+            return await conn.scalar(
+                text("SELECT comms_test.publication_state(CAST(:approval AS uuid))"), {"approval": approval}
+            )
+
+    draft = await api(
+        "POST",
+        "announcements",
+        501,
+        json={
+            "idempotency_key": str(uuid4()),
+            "editorial_title": "Terminal schedule",
+            "translations": [{"language": "en", "subject": "Terminal schedule", "message": "Local test"}],
+            "criteria": [{"kind": "public"}],
+        },
+    )
+    assert draft.status_code == 201, draft.text
+    path = "announcements/" + draft.json()["edition_id"]
+    first = await approve(path, 300)
+    assert first.status_code == 200, first.text
+    replacement = await approve(path, 2)
+    assert replacement.status_code == 200, replacement.text
+    cancelled = {"active": False, "job": "cancelled", "outbox": "cancelled", "attempts": []}
+    assert await state(first.json()["approval_id"]) == cancelled
+    await asyncio.sleep(2.1)
+    worker = CommsWorker(comms_worker_db, lease_seconds=2)
+    for attempt in range(1, 6):
+        claim = await worker.claim()
+        assert str(claim.job_id) == replacement.json()["job_id"] and claim.attempt == attempt
+        await asyncio.sleep(2.15)
+    assert await cli_once()
+    exhausted = {"active": False, "job": "failed", "outbox": "failed", "attempts": ["abandoned"] * 5}
+    assert await state(replacement.json()["approval_id"]) == exhausted
+    staff = (await api("GET", "staff/" + path, 501)).json()
+    assert staff["release_stage"] == "archived" and staff["scheduled_for"] is None
+    assert (await approve(path, 300)).status_code == 409
+
+    async def copy_path():
+        result = await api("POST", path + "/copies", 501, json={})
+        assert result.status_code == 201, result.text
+        return "announcements/" + result.json()["edition_id"]
+
+    copy = await copy_path()
+    assert (await approve(copy, 300, actor=2)).status_code == 403
+    explicit = await approve(copy, 300)
+    assert explicit.status_code == 200, explicit.text
+    assert (await api("POST", copy + "/archive", 501, json={})).status_code == 200
+    assert await state(explicit.json()["approval_id"]) == cancelled
+
+    fresh = await copy_path()
+    approved = await approve(fresh, 2)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approval_id"] != replacement.json()["approval_id"]
+    await asyncio.sleep(2.1)
+    assert not await cli_once()
+    final = await state(approved.json()["approval_id"])
+    assert final["job"] == final["outbox"] == "succeeded" and final["attempts"] == ["succeeded"]
+    assert (await api("GET", "staff/" + fresh, 501)).json()["release_stage"] == "published"
+    assert await state(replacement.json()["approval_id"]) == exhausted

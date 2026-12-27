@@ -262,3 +262,18 @@ INSERT INTO ldc_comms.contact_conversation
     (contact_conversation_id, opened_at, subject, contact_name, reply_address, handling_stage)
 VALUES ('00000000-0000-4000-8000-000000093001', now(), 'Exhaustion', 'Synthetic visitor',
         'retry@example.invalid', 'open');
+
+-- Test-only observation of immutable publication attempts and their approval.
+CREATE FUNCTION comms_test.publication_state(p_approval uuid) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$
+    SELECT jsonb_build_object('active', a.invalidated_at IS NULL, 'job', j.state, 'outbox', o.state,
+            'attempts', ARRAY(SELECT ja.outcome FROM ldc_ops.job_attempt ja
+                              WHERE ja.job_id = j.job_id ORDER BY ja.attempt_number))
+    FROM ldc_comms.announcement_schedule_approval a
+    JOIN ldc_ops.transactional_outbox o ON o.effect_ref = a.announcement_schedule_approval_id::text
+        AND o.producer_module = 'communications' AND o.event_kind = 'announcement.publish.synthetic.v1'
+    JOIN ldc_ops.background_job j USING (intent_id)
+    WHERE a.announcement_schedule_approval_id = p_approval;
+$$;
+REVOKE ALL ON FUNCTION comms_test.publication_state(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION comms_test.publication_state(uuid) TO ldc_fixture_test;
