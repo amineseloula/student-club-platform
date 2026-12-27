@@ -1,17 +1,23 @@
 """FastAPI router for Package D: CMS, releases, galleries, consent, media, and profile image."""
 
+import base64
+import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from sqlalchemy import text
 
+from app.core.errors import ApiError, forbidden
 from app.dependencies.auth import AuthenticatedIdentity, CurrentActor, IdentityConnection
 from app.modules.content.schemas import (
     AlbumAccessGrantCreate,
+    AlbumPlacementRemoval,
     AlbumPlacementsSet,
     AlbumReadResponse,
     AssetReferenceCheckRequest,
     AssetReferenceCheckResponse,
+    CatalogWindow,
     ConsentGrantCreate,
     ConsentWithdrawRequest,
     ContentItemRef,
@@ -38,19 +44,26 @@ from app.modules.content.schemas import (
     RevisionRef,
     RevisionRestore,
     RevisionSummary,
+    ScheduleApproval,
     ScheduleApprovalRef,
     SponsorshipUpsert,
 )
 from app.modules.content.service import ContentService
-from app.shared.values import Language
+from app.modules.identity.governance_schemas import PublicLeader
+from app.shared.values import Language, Page
 
 router = APIRouter(tags=["content"])
 
 
 def content_service(
-    request: Request, connection: IdentityConnection, identity: AuthenticatedIdentity
+    request: Request,
+    connection: IdentityConnection,
+    identity: AuthenticatedIdentity,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
 ) -> ContentService:
-    return ContentService(request.app.state.database, connection, identity, request.state.request_id)
+    service = ContentService(request.app.state.database, connection, identity, request.state.request_id)
+    service.request_key = idempotency_key
+    return service
 
 
 Service = Annotated[ContentService, Depends(content_service)]
@@ -70,13 +83,14 @@ def require_permission(perm: str, *, mfa: bool = False):
 # --- Public Read Endpoints ---
 
 
-@router.get("/content/leadership", tags=["content"])
+@router.get("/content/leadership", tags=["content"], response_model=list[PublicLeader])
 async def public_leadership(request: Request):
     async with request.app.state.database.transaction() as conn:
         svc = ContentService(request.app.state.database, conn, None, request.state.request_id)
         return await svc.public_leadership()
 
 
+@router.get("/content/by-slug/{slug}", response_model=PublishedContentFragment)
 @router.get("/content/{slug}", response_model=PublishedContentFragment)
 async def get_public_content(
     slug: str,
@@ -89,21 +103,21 @@ async def get_public_content(
 
 
 @router.get("/partners", response_model=list[PartnerPublic])
-async def get_public_partners(request: Request):
+async def get_public_partners(request: Request, language: Language = "en"):
     async with request.app.state.database.transaction() as conn:
         svc = ContentService(request.app.state.database, conn, None, request.state.request_id)
-        return await svc.public_partners()
+        return await svc.public_partners(language)
 
 
 @router.get("/albums/{release_id}", response_model=AlbumReadResponse)
-async def get_album(release_id: UUID, request: Request):
+async def get_album(release_id: UUID, request: Request, language: Language = "en"):
     auth_headers = request.headers.getlist("authorization")
     identity = None
     if auth_headers:
         identity = await request.app.state.auth.authenticate(auth_headers)
     async with request.app.state.database.transaction() as conn:
         svc = ContentService(request.app.state.database, conn, identity, request.state.request_id)
-        return await svc.read_album(release_id)
+        return await svc.read_album(release_id, language)
 
 
 # --- Editorial CMS & Releases ---
@@ -184,8 +198,10 @@ async def schedule_release(release_id: UUID, body: ReleaseSchedule, service: Ser
     response_model=ScheduleApprovalRef,
     dependencies=[Depends(require_permission("content.publish", mfa=True))],
 )
-async def approve_schedule(release_id: UUID, service: Service):
-    return await service.content_command("content.approve_schedule", {"content_release_id": str(release_id)})
+async def approve_schedule(release_id: UUID, body: ScheduleApproval, service: Service):
+    return await service.content_command(
+        "content.approve_schedule", body.model_dump(mode="json") | {"content_release_id": str(release_id)}
+    )
 
 
 @router.post(
@@ -224,9 +240,13 @@ async def upsert_sponsorship(partner_id: UUID, body: SponsorshipUpsert, service:
 
 
 @router.put("/albums/{release_id}/placements", dependencies=[Depends(require_permission("content.edit"))])
-async def set_album_placements(release_id: UUID, body: AlbumPlacementsSet, service: Service):
+async def set_album_placements(
+    release_id: UUID, body: AlbumPlacementsSet | AlbumPlacementRemoval, service: Service
+):
     return await service.media_command(
-        "album.set_placements", body.model_dump(mode="json") | {"content_release_id": str(release_id)}
+        "album.set_placements",
+        body.model_dump(mode="json", exclude={"expected_version"} if body.expected_version is None else set())
+        | {"content_release_id": str(release_id)},
     )
 
 
@@ -278,7 +298,9 @@ async def release_media_asset(asset_id: UUID, body: MediaReleaseRequest, service
 async def request_media_access(
     asset_id: UUID, body: MediaAccessRequest, _actor: CurrentActor, service: Service
 ):
-    return await service.request_access_handle(asset_id, body.purpose, body.ttl_seconds)
+    return await service.request_access_handle(
+        asset_id, body.purpose, body.ttl_seconds, body.parent_id or body.release_id
+    )
 
 
 @router.post(
@@ -358,7 +380,86 @@ async def set_my_profile_image(body: ProfileImageSet, _actor: CurrentActor, serv
 async def check_asset_reference(
     asset_id: UUID, body: AssetReferenceCheckRequest, _actor: CurrentActor, service: Service
 ):
-    authorized = await service.authorize_asset_reference(asset_id, body.expected_purpose)
+    authorized = await service.authorize_asset_reference(
+        asset_id, body.expected_purpose, body.parent_id or body.release_id
+    )
     return AssetReferenceCheckResponse(
         media_asset_id=asset_id, expected_purpose=body.expected_purpose, authorized=authorized
     )
+
+
+@router.get("/me/media-consents")
+async def own_consents(_actor: CurrentActor, service: Service):
+    return await service.media_command("consent.mine", {})
+
+
+@router.get("/me/profile-image/assets")
+async def profile_assets(_actor: CurrentActor, service: Service):
+    return await service.profile_command("profile_image.assets", {})
+
+
+@router.delete("/me/profile-image")
+async def remove_profile_image(service: Service, expected_assignment_id: UUID):
+    return await service.profile_command(
+        "profile_image.remove", {"expected_assignment_id": str(expected_assignment_id)}
+    )
+
+
+@router.get("/content-catalog", response_model=Page[dict])
+async def public_catalog(request: Request, window: Annotated[CatalogWindow, Query()]):
+    async with request.app.state.database.transaction() as connection:
+        page = await connection.scalar(
+            text("SELECT ldc_content_api.catalog_page(:kind,:lang,:before,:anchor,:size)"),
+            {
+                "kind": window.kind,
+                "lang": window.language,
+                "before": window.before,
+                "anchor": window.before_id,
+                "size": window.limit,
+            },
+        )
+    if page is None:
+        raise ApiError(422, "invalid_cursor", "The catalog cursor is invalid or no longer available.")
+    return page
+
+
+@router.get("/my-albums")
+async def my_albums(service: Service, language: Language = "en"):
+    return await service.content_command("album.index", {"language": language})
+
+
+@router.get("/content-workspace")
+async def workspace(service: Service):
+    return await service.content_command("workspace.read", {})
+
+
+@router.get("/media-handles/{ticket}")
+async def redeem(ticket: UUID, service: Service):
+    return byte_response(await service.media_command("asset.redeem", {"ticket": str(ticket)}))
+
+
+def byte_response(result):
+    if not result:
+        raise forbidden()
+    return Response(
+        base64.b64decode(result["data"]),
+        media_type=result["mime"],
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/releases/{release_id}/media/{asset_id}")
+async def release_media(release_id: UUID, asset_id: UUID, request: Request):
+    headers = request.headers.getlist("authorization")
+    identity = await request.app.state.auth.authenticate(headers) if headers else None
+    async with request.app.state.database.transaction() as conn:
+        proof = (
+            await request.app.state.database.actor_parameters(conn, identity, operation="release.media")
+            if identity
+            else None
+        )
+        result = await conn.scalar(
+            text("SELECT ldc_content_api.release_media(CAST(:identity AS jsonb),:release,:asset)"),
+            {"identity": json.dumps(proof) if proof else None, "release": release_id, "asset": asset_id},
+        )
+        return byte_response(result)

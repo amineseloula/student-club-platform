@@ -1,23 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import MemberLayout from '../../../components/MemberLayout/MemberLayout';
 import { useAuth } from '../../../context/useAuth';
 import { useIdentityCopy } from '../../../context/useIdentityCopy';
-import { createContentApi } from '../../../services/contentApi';
+import ProfileImagePanel from './ProfileImagePanel';
+import MediaConsents from './MediaConsents';
 import { workspaceCopy } from '../../Identity/workspaceCopy';
 import styles from './ProfilePage.module.css';
 
 export default function ProfilePage() {
-  const { api, account, session, user, reload } = useAuth();
-  const contentApi = useMemo(
-    () => createContentApi({ getToken: async () => session?.access_token || null }),
-    [session],
-  );
+  const { api, account, user, reload } = useAuth();
   const { t, message, language } = useIdentityCopy();
   const copy = workspaceCopy(language);
   const [profile, setProfile] = useState(null);
-  const [profileImage, setProfileImage] = useState(null);
-  const [imageAssetInput, setImageAssetInput] = useState('');
-  const [imageStatus, setImageStatus] = useState('');
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -31,12 +25,8 @@ export default function ProfilePage() {
       if (failure.name !== 'AbortError') setError(failure.code || 'unavailable');
       if (failure.status === 401 || failure.status === 403) void reload();
     });
-    void contentApi.getMyProfileImage(controller.signal).then(
-      (assignment) => setProfileImage(assignment),
-      () => {},
-    );
     return () => controller.abort();
-  }, [api, contentApi, reload, retry]);
+  }, [api, reload, retry]);
 
   async function save(event) {
     event.preventDefault();
@@ -107,36 +97,8 @@ export default function ProfilePage() {
           </div>
           <div className={styles.statCard}><h2>{t.member}</h2><p>{membership}</p><a href="#/membre/adhesion">{copy.membership}</a></div>
           <div className={styles.statCard}><a href="#/membre/compte">{copy.privacy}</a></div>
-          <div className={styles.statCard}>
-            <h2>Photo de profil</h2>
-            <p>{profileImage ? `Asset: ${profileImage.media_asset_id}` : 'Aucune photo assignée'}</p>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setImageStatus('');
-                try {
-                  const next = await contentApi.setMyProfileImage({
-                    media_asset_id: imageAssetInput.trim(),
-                    expected_assignment_id: profileImage?.profile_image_assignment_id || null,
-                    visibility: 'members',
-                  });
-                  setProfileImage(next);
-                  setImageAssetInput('');
-                  setImageStatus('Photo mise à jour');
-                } catch (err) {
-                  setImageStatus(err.message || err.code || 'Erreur');
-                }
-              }}
-            >
-              <input
-                value={imageAssetInput}
-                onChange={(e) => setImageAssetInput(e.target.value)}
-                placeholder="UUID asset (purpose: profile)"
-              />
-              <button type="submit" disabled={!imageAssetInput.trim()}>Mettre à jour</button>
-            </form>
-            {imageStatus && <small>{imageStatus}</small>}
-          </div>
+          <MediaConsents key={'consent'+user.id} transport={api.content} language={language} />
+          <ProfileImagePanel key={user.id} transport={api.content} language={language} />
           {account.active_membership && <div className={styles.statCard}><a href="#/membre/parametres">{t.interfaceLanguage}</a></div>}
         </aside>
       </div>}

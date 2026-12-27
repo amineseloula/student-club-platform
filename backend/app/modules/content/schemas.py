@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from app.shared.values import Language
+from app.shared.values import Language, PageWindow
 
 ContentKind = Literal["section", "article", "news", "faq", "album", "partner_presentation"]
 Visibility = Literal["public", "members", "restricted"]
@@ -43,6 +43,7 @@ class ContentItemRef(BaseModel):
 
 class RevisionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_version: int | None = Field(default=None, ge=0)
     language: Language
     title: str = Field(min_length=1, max_length=240)
     body: str | None = Field(default=None, max_length=40000)
@@ -67,6 +68,9 @@ class RevisionRef(BaseModel):
 
 
 class RevisionSummary(BaseModel):
+    body: str | None = None
+    summary: str | None = None
+    display_caption: str | None = None
     content_revision_id: UUID
     language: Language
     version_number: int
@@ -77,7 +81,11 @@ class RevisionSummary(BaseModel):
 
 class ReleaseCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    proposed_slug: str | None = Field(
+        default=None, min_length=2, max_length=120, pattern=r"^[a-z0-9][a-z0-9-]*$"
+    )
     revision_ids: list[UUID] = Field(min_length=1, max_length=3)
+    omit_languages: list[Language] = Field(default_factory=list, max_length=3)
     related_article_ids: list[UUID] = Field(default_factory=list, max_length=20)
     embed_asset_ids: list[UUID] = Field(default_factory=list, max_length=20)
     featured: bool = False
@@ -89,7 +97,19 @@ class ReleaseSchedule(BaseModel):
     scheduled_for: AwareDatetime
 
 
+class ScheduleApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_generation: UUID
+
+
+class CatalogWindow(PageWindow):
+    kind: Literal["journal", "section", "article", "news", "faq", "album", "partner_presentation"] = "journal"
+    language: Language = "en"
+    before: AwareDatetime | None = None
+
+
 class ReleaseRef(BaseModel):
+    schedule_generation: UUID | None = None
     content_release_id: UUID
     stage: str
     scheduled_for: datetime | None = None
@@ -134,6 +154,8 @@ class PublishedContentFragment(BaseModel):
 
 
 class PartnerUpsert(BaseModel):
+    starts_on: date | None = None
+    ends_on: date | None = None
     model_config = ConfigDict(extra="forbid")
     partner_id: UUID | None = None
     recognized_name: str = Field(min_length=1, max_length=200)
@@ -143,6 +165,7 @@ class PartnerUpsert(BaseModel):
 
 class SponsorshipUpsert(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    movement_id: UUID | None = None
     sponsorship_id: UUID | None = None
     contribution_description: str = Field(min_length=1, max_length=1000)
     starts_on: date | None = None
@@ -158,6 +181,7 @@ class SponsorshipPublic(BaseModel):
 
 
 class PartnerPublic(BaseModel):
+    profile: PublishedContentFragment
     partner_id: UUID
     recognized_name: str
     relationship_description: str | None = None
@@ -171,11 +195,21 @@ class AlbumPlacementItem(BaseModel):
     display_order: int = Field(ge=1)
     is_cover: bool = False
     caption: str | None = Field(default=None, max_length=400)
+    captions: dict[Language, str] = Field(default_factory=dict, max_length=3)
 
 
 class AlbumPlacementsSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
     placements: list[AlbumPlacementItem] = Field(max_length=100)
+    expected_version: UUID | None = Field(default=None, description="Required after first draft fill")
+
+
+class AlbumPlacementRemoval(BaseModel):
+    """Published album. Only named, currently visible placements can be removed."""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_version: UUID
+    remove_placement_ids: list[UUID] = Field(min_length=1, max_length=100)
 
 
 class AlbumAccessGrantCreate(BaseModel):
@@ -191,12 +225,16 @@ class AlbumItemRef(BaseModel):
     display_order: int
     is_cover: bool
     caption: str | None = None
+    captions: dict[Language, str] = Field(default_factory=dict)
     media_asset_id: UUID
     media_kind: str
     mime_type: str
 
 
 class AlbumReadResponse(BaseModel):
+    title: str | None = None
+    language: Language | None = None
+    direction: Literal["ltr", "rtl"] | None = None
     content_release_id: UUID
     content_item_id: UUID
     visibility: str
@@ -221,7 +259,7 @@ class MediaAssetRef(BaseModel):
 
 class MediaScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    scan_status: ScanOutcome
+    scan_status: ScanOutcome | None = None
     reason: str | None = Field(default=None, max_length=300)
 
 
@@ -231,6 +269,8 @@ class MediaReleaseRequest(BaseModel):
 
 
 class MediaAccessRequest(BaseModel):
+    parent_id: UUID | None = None
+    release_id: UUID | None = None
     model_config = ConfigDict(extra="forbid")
     purpose: MediaPurpose
     ttl_seconds: int = Field(default=30, ge=1, le=60)
@@ -295,6 +335,7 @@ class ProfileImageSet(BaseModel):
 
 
 class ProfileImageAssignmentRef(BaseModel):
+    available: bool = True
     profile_image_assignment_id: UUID
     media_asset_id: UUID
     replacement_of_id: UUID | None = None
@@ -303,8 +344,10 @@ class ProfileImageAssignmentRef(BaseModel):
 
 
 class AssetReferenceCheckRequest(BaseModel):
+    parent_id: UUID | None = None
     model_config = ConfigDict(extra="forbid")
     expected_purpose: MediaPurpose
+    release_id: UUID | None = None
 
 
 class AssetReferenceCheckResponse(BaseModel):

@@ -10,16 +10,17 @@ const NAV_LINKS = [
   { id: 'a-propos', href: '#/a-propos', match: (p) => p === '/a-propos' },
   { id: 'evenements', href: '#/evenements', match: (p) => p.startsWith('/evenements') },
   { id: 'actualites', href: '#/actualites', match: (p) => p.startsWith('/actualites') },
+  { id: 'annonces', href: '#/annonces', match: (p) => p.startsWith('/annonces') },
   { id: 'galerie', href: '#/galerie', match: (p) => p === '/galerie' },
   { id: 'contact', href: '#/contact', match: (p) => p === '/contact' },
 ];
 
 const navCopy = {
-  en: { accueil: 'Home', 'a-propos': 'About', evenements: 'Events', actualites: 'News', galerie: 'Gallery', contact: 'Contact',
+  en: { accueil: 'Home', 'a-propos': 'About', evenements: 'Events', actualites: 'News', annonces: 'Announcements', galerie: 'Gallery', contact: 'Contact',
     board: 'Board space', join: 'Join the club', subtitle: 'Student Club · ESTIN', nav: 'Main navigation', mobile: 'Mobile navigation', open: 'Open menu', close: 'Close menu' },
-  fr: { accueil: 'Accueil', 'a-propos': 'À propos', evenements: 'Événements', actualites: 'Actualités', galerie: 'Galerie', contact: 'Contact',
+  fr: { accueil: 'Accueil', 'a-propos': 'À propos', evenements: 'Événements', actualites: 'Actualités', annonces: 'Annonces', galerie: 'Galerie', contact: 'Contact',
     board: 'Espace bureau', join: 'Rejoindre le club', subtitle: 'Club étudiant · ESTIN', nav: 'Navigation principale', mobile: 'Navigation mobile', open: 'Ouvrir le menu', close: 'Fermer le menu' },
-  ar: { accueil: 'الرئيسية', 'a-propos': 'عن النادي', evenements: 'الفعاليات', actualites: 'الأخبار', galerie: 'المعرض', contact: 'اتصل بنا',
+  ar: { accueil: 'الرئيسية', 'a-propos': 'عن النادي', evenements: 'الفعاليات', actualites: 'الأخبار', annonces: 'الإعلانات', galerie: 'المعرض', contact: 'اتصل بنا',
     board: 'مساحة مجلس النادي', join: 'انضم إلى النادي', subtitle: 'النادي الطلابي · ESTIN', nav: 'التنقل الرئيسي', mobile: 'التنقل على الهاتف', open: 'فتح القائمة', close: 'إغلاق القائمة' },
 };
 
@@ -83,7 +84,7 @@ export default function Navbar({ activePath = '/', onLoginClick, onJoinClick }) 
           {isAuthenticated ? (
             <>
               {isBoardMember && (
-                <a href="#/bureau/messages" className={styles.boardBadgeLink}>
+                <a href="#/bureau" className={styles.boardBadgeLink}>
                   {text.board}
                 </a>
               )}

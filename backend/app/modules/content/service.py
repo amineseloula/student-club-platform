@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.errors import ApiError, forbidden, unavailable
 from app.db.database import Database
 from app.security.authentication import VerifiedIdentity
-from app.shared.files import Bucket, FileService, Scan, UploadRule
+from app.shared.files import Bucket, FileService, UploadRule
+from app.shared.values import Language
 
 PURPOSE_TO_BUCKET: dict[str, Bucket] = {
     "profile": Bucket.PROFILE,
@@ -52,18 +53,19 @@ PROFILE_COMMAND = text("""
                                            CAST(:body AS jsonb), CAST(:correlation AS uuid))
 """)
 ALBUM_READ = text("""
-    SELECT ldc_content_api.album_read(CAST(:identity AS jsonb), CAST(:release_id AS uuid))
+    SELECT ldc_content_api.localized_album(CAST(:identity AS jsonb), CAST(:release_id AS uuid), :language)
 """)
 PUBLIC_CONTENT = text("""
-    SELECT ldc_content_api.public_content(:slug, :language)
+    SELECT ldc_content_api.content_by_address(:slug, :language)
 """)
-PUBLIC_PARTNERS = text("SELECT ldc_content_api.public_partners()")
+PUBLIC_PARTNERS = text("SELECT ldc_content_api.public_partners(:language)")
 PUBLIC_LEADERSHIP = text("SELECT ldc_content_api.public_leadership()")
 AUTHORIZE_ASSET = text("""
     SELECT ldc_content_api.authorize_asset_reference(CAST(:asset_id AS uuid), :purpose)
 """)
 
 ERRORS: dict[str, tuple[int, str]] = {
+    "idempotency_key_required": (422, "Supply an Idempotency-Key and reuse it when retrying this command."),
     "not_found": (404, "The requested content or media resource could not be found."),
     "conflict": (409, "The resource version or state has changed. Reload before retrying."),
     "invalid_input": (422, "The supplied content or media payload is invalid."),
@@ -80,10 +82,12 @@ ERRORS: dict[str, tuple[int, str]] = {
 
 def build_synthetic_file_service() -> FileService:
     """Create a synthetic private file service with default allow-all hook (DB owns real auth)."""
+    import secrets
+
     return FileService(
         SYNTHETIC_UPLOAD_RULES,
         lambda actor, op, owner, asset, purpose: True,
-        synthetic_key=b"ldc-synthetic-dev-signing-key-32bytes!",
+        synthetic_key=secrets.token_bytes(32),
     )
 
 
@@ -111,13 +115,12 @@ class ContentService:
         connection: AsyncConnection,
         identity: VerifiedIdentity | None,
         correlation: str,
-        file_service: FileService | None = None,
     ):
         self.database = database
         self.connection = connection
         self.identity = identity
         self.correlation = correlation
-        self.file_service = file_service if file_service is not None else build_synthetic_file_service()
+        self.request_key: UUID | None = None
 
     def _translate_db_error(self, exc: DBAPIError) -> ApiError:
         message = str(getattr(exc.orig, "diag", None) and exc.orig.diag.message_primary or exc.orig)
@@ -139,6 +142,8 @@ class ContentService:
         if self.identity is None:
             raise ApiError(401, "unauthorized", "Authentication is required.")
         proof = await self.database.actor_parameters(self.connection, self.identity, operation=operation)
+        if self.request_key:
+            proof["request_key"] = str(self.request_key)
         try:
             return await self.connection.scalar(
                 stmt,
@@ -167,13 +172,13 @@ class ContentService:
             raise ApiError(404, "not_found", "Published content was not found.")
         return result
 
-    async def public_partners(self):
-        return await self.connection.scalar(PUBLIC_PARTNERS) or []
+    async def public_partners(self, language: Language = "en"):
+        return await self.connection.scalar(PUBLIC_PARTNERS, {"language": language}) or []
 
     async def public_leadership(self):
         return await self.connection.scalar(PUBLIC_LEADERSHIP) or []
 
-    async def read_album(self, release_id: UUID):
+    async def read_album(self, release_id: UUID, language: Language = "en"):
         identity_json = None
         if self.identity is not None:
             proof = await self.database.actor_parameters(
@@ -182,7 +187,7 @@ class ContentService:
             identity_json = json.dumps(proof)
         try:
             result = await self.connection.scalar(
-                ALBUM_READ, {"identity": identity_json, "release_id": str(release_id)}
+                ALBUM_READ, {"identity": identity_json, "release_id": str(release_id), "language": language}
             )
         except DBAPIError as exc:
             raise self._translate_db_error(exc) from None
@@ -201,49 +206,48 @@ class ContentService:
         retention_policy_ref: str | None,
     ):
         raw, digest = decode_and_validate_upload(declared_mime, purpose, content_base64)
-        bucket = PURPOSE_TO_BUCKET[purpose]
-        actor_uuid = self.identity.subject
-        synthetic_asset_id = self.file_service.upload(actor_uuid, bucket, declared_mime, raw)
+        if (
+            self.database.settings.environment != "local"
+            or self.database.settings.issuer != "https://auth.fixture.invalid/auth/v1"
+        ):
+            raise forbidden()
+        if (declared_mime == "application/pdf") != (media_kind == "document"):
+            raise ApiError(422, "invalid_kind", "File kind and media type differ.")
         return await self.media_command(
             "media.register_quarantine",
             {
-                "media_asset_id": str(synthetic_asset_id),
-                "purpose": purpose,
-                "media_kind": media_kind,
+                "purpose": "announcement" if purpose == "announcement_files" else purpose,
+                "payload": content_base64,
+                "media_kind": "pdf" if declared_mime == "application/pdf" else media_kind,
                 "measured_size": len(raw),
                 "classification": classification,
                 "mime_type": declared_mime,
                 "sha256_digest": digest,
-                "object_version_ref": f"synthetic://{bucket.value}/{synthetic_asset_id}",
                 "retention_policy_ref": retention_policy_ref,
             },
         )
 
-    async def request_access_handle(self, asset_id: UUID, purpose: str, ttl_seconds: int):
-        authorized = await self.connection.scalar(
-            AUTHORIZE_ASSET, {"asset_id": str(asset_id), "purpose": purpose}
+    async def request_access_handle(self, asset_id, purpose, ttl_seconds, release_id=None):
+        return await self.media_command(
+            "asset.issue",
+            {
+                "asset_id": str(asset_id),
+                "purpose": purpose,
+                "ttl_seconds": ttl_seconds,
+                "release_id": release_id,
+            },
         )
-        if not authorized:
-            raise forbidden()
-        # Issue a bounded synthetic handle without exposing internal object paths.
-        actor_uuid = self.identity.subject
-        if asset_id in self.file_service.files:
-            meta, _ = self.file_service.files[asset_id]
-            meta.scan = Scan.CLEAN
-            meta.bucket = meta.purpose
-            handle = self.file_service.issue_handle(actor_uuid, asset_id, ttl_seconds)
-        else:
-            # Stateless bounded synthetic handle when byte store is external/mocked.
-            handle = f"synthetic-handle.{actor_uuid}.{asset_id}.{ttl_seconds}"
-        return {
-            "media_asset_id": asset_id,
-            "handle": handle,
-            "expires_in_seconds": ttl_seconds,
-        }
 
-    async def authorize_asset_reference(self, asset_id: UUID, expected_purpose: str) -> bool:
+    async def authorize_asset_reference(
+        self, asset_id: UUID, expected_purpose: str, release_id: UUID | None = None
+    ) -> bool:
         return bool(
-            await self.connection.scalar(
-                AUTHORIZE_ASSET, {"asset_id": str(asset_id), "purpose": expected_purpose}
+            await self.media_command(
+                "asset.check",
+                {
+                    "asset_id": str(asset_id),
+                    "purpose": expected_purpose,
+                    "release_id": str(release_id) if release_id else None,
+                },
             )
         )

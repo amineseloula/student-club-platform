@@ -1,7 +1,14 @@
 import { useEffect } from 'react';
 import styles from './GalleryLightbox.module.css';
 
-export default function GalleryLightbox({ items, activeIndex, onClose, onSelect }) {
+const controls = {
+  en: ['Photo', 'Close viewer', 'Previous photo', 'Next photo'],
+  fr: ['Photo', 'Fermer la visionneuse', 'Photo précédente', 'Photo suivante'],
+  ar: ['صورة', 'إغلاق العارض', 'الصورة السابقة', 'الصورة التالية'],
+};
+
+export default function GalleryLightbox({ items, activeIndex, onClose, onSelect, renderImage, language = 'fr' }) {
+  const copy = controls[language] || controls.en;
   const isOpen = activeIndex !== null && activeIndex >= 0 && activeIndex < items.length;
   const current = isOpen ? items[activeIndex] : null;
 
@@ -38,7 +45,7 @@ export default function GalleryLightbox({ items, activeIndex, onClose, onSelect 
       className={styles.backdrop}
       role="dialog"
       aria-modal="true"
-      aria-label={`Souvenir : ${current.caption}`}
+      aria-label={current.caption || copy[0]}
       onClick={onClose}
     >
       <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
@@ -46,7 +53,7 @@ export default function GalleryLightbox({ items, activeIndex, onClose, onSelect 
           type="button"
           className={styles.closeBtn}
           onClick={onClose}
-          aria-label="Fermer la visionneuse"
+          aria-label={copy[1]}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" />
@@ -58,7 +65,7 @@ export default function GalleryLightbox({ items, activeIndex, onClose, onSelect 
           type="button"
           className={`${styles.navBtn} ${styles.prevBtn}`}
           onClick={goPrev}
-          aria-label="Photo précédente"
+          aria-label={copy[2]}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <polyline points="15 18 9 12 15 6" />
@@ -67,11 +74,11 @@ export default function GalleryLightbox({ items, activeIndex, onClose, onSelect 
 
         <figure className={styles.polaroidFrame}>
           <div className={styles.imageBox}>
-            <img src={current.image} alt={current.caption} className={styles.image} />
+            {renderImage ? renderImage(current, styles.image) : <img src={current.image} alt={current.caption} className={styles.image} />}
           </div>
           <figcaption className={styles.captionBar}>
             <div>
-              <strong className={styles.captionTitle}>{current.caption}</strong>
+              <strong className={styles.captionTitle} lang={current.language} dir={current.direction}>{current.caption}</strong>
               {current.location && <span className={styles.captionMeta}>{current.location}</span>}
             </div>
             <span className={styles.counter}>
@@ -84,7 +91,7 @@ export default function GalleryLightbox({ items, activeIndex, onClose, onSelect 
           type="button"
           className={`${styles.navBtn} ${styles.nextBtn}`}
           onClick={goNext}
-          aria-label="Photo suivante"
+          aria-label={copy[3]}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6" />

@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.dependencies.auth import CurrentActor
+from app.modules.communications.router import router as communications_router
 from app.modules.content.router import router as content_router
 from app.modules.finance.router import router as finance_router
 from app.modules.identity.governance_router import router as governance_router
@@ -19,6 +20,7 @@ router.include_router(governance_router)
 router.include_router(lifecycle_router)
 router.include_router(workspace_router)
 router.include_router(finance_router)
+router.include_router(communications_router)
 router.include_router(content_router)
 
 

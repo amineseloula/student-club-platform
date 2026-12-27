@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useIdentityCopy } from '../../context/useIdentityCopy';
+import { contentScopes } from '../../services/contentApi';
+import { hasScope } from '../../pages/Identity/workspaceHooks';
 import { workspaceCopy } from '../../pages/Identity/workspaceCopy';
 import Icon from '../Icon/Icon';
 import styles from './MemberSidebar.module.css';
@@ -96,6 +98,10 @@ export default function MemberSidebar({
     { id: 'governance', label: copy.governance, href: '#/membre/gouvernance', icon: <Icon name="users" /> },
     { id: 'account', label: copy.privacy, href: '#/membre/compte', icon: <Icon name="lock" /> },
   ];
+  if (!navItems && contentScopes.some(scope => hasScope(account,scope))) {
+    items.push({ id:'content',label: {en:'Content and media',fr:'Contenu et m\u00e9dias',ar:'\u0627\u0644\u0645\u062d\u062a\u0648\u0649 \u0648\u0627\u0644\u0648\u0633\u0627\u0626\u0637'}[language],
+      href:'#/bureau/contenu-media',icon:<Icon name="pencil" /> });
+  }
   const standing = statusCard || { title: t.member, status: account?.active_membership ? t.memberActive : t.memberInactive };
   const [error, setError] = useState('');
 

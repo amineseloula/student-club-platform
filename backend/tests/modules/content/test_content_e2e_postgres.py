@@ -1,96 +1,15 @@
 """End-to-end PostgreSQL + FastAPI verification for Package D (D1-D4)."""
 
 import base64
-import os
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
-import httpx
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.config import Settings
-from app.db.database import Database
-from app.main import create_app
-from tests.conftest import ISSUER, fixture_id
+from app.modules.communications.synthetic_files import _PNG
+from tests.conftest import fixture_id
 
-PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode()
-
-
-@pytest.fixture
-async def pg_app_client(provider):
-    url = os.environ.get("LDC_TEST_DATABASE_URL")
-    key = os.environ.get("LDC_TEST_CONTEXT_KEY")
-    fixture_url = os.environ.get("LDC_TEST_FIXTURE_URL")
-    if not url or not key or not fixture_url:
-        pytest.skip("Requires isolated PostgreSQL test environment")
-    settings = Settings(
-        database_url=url,
-        auth_enabled=True,
-        issuer=ISSUER,
-        publishable_key="sb_publishable_fixture",
-        context_key=key,
-        pool_size=2,
-    )
-    engine = create_async_engine(fixture_url)
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(
-                text("""
-                INSERT INTO ldc_identity.role (role_designation, role_name, privileged)
-                VALUES
-                    ('d_editor', 'CMS Editor', true),
-                    ('d_publisher', 'CMS Publisher', true)
-                ON CONFLICT (role_designation) DO NOTHING;
-
-                INSERT INTO ldc_identity.role_permission (role_designation, permission_designation, effective_from)
-                VALUES
-                    ('d_editor', 'content.edit', now() - interval '30 days'),
-                    ('d_publisher', 'content.edit', now() - interval '30 days'),
-                    ('d_publisher', 'content.publish', now() - interval '30 days'),
-                    ('d_publisher', 'media.manage', now() - interval '30 days'),
-                    ('d_publisher', 'consent.manage', now() - interval '30 days')
-                ON CONFLICT DO NOTHING;
-
-                INSERT INTO ldc_identity.role_grant (
-                    role_grant_id, person_id, role_id, grantor_actor_id, granted_at, starts_at
-                )
-                SELECT gen_random_uuid(), p.person_id, 'd_editor',
-                       (SELECT historical_actor_id FROM ldc_shared.historical_actor ORDER BY historical_actor_id LIMIT 1),
-                       now() - interval '10 days', now() - interval '10 days'
-                FROM ldc_identity.person p
-                WHERE p.person_id = CAST(:p1 AS uuid)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM ldc_identity.role_grant g
-                      WHERE g.person_id = p.person_id AND g.role_id = 'd_editor' AND g.revoked_at IS NULL
-                  );
-
-                INSERT INTO ldc_identity.role_grant (
-                    role_grant_id, person_id, role_id, grantor_actor_id, granted_at, starts_at
-                )
-                SELECT gen_random_uuid(), p.person_id, 'd_publisher',
-                       (SELECT historical_actor_id FROM ldc_shared.historical_actor ORDER BY historical_actor_id LIMIT 1),
-                       now() - interval '10 days', now() - interval '10 days'
-                FROM ldc_identity.person p
-                WHERE p.person_id = CAST(:p2 AS uuid)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM ldc_identity.role_grant g
-                      WHERE g.person_id = p.person_id AND g.role_id = 'd_publisher' AND g.revoked_at IS NULL
-                  );
-            """),
-                {"p1": str(fixture_id(1)), "p2": str(fixture_id(2))},
-            )
-    finally:
-        await engine.dispose()
-
-    app_boundary = create_app(settings, auth_transport=provider.transport)
-    fastapi_app = app_boundary.app.app
-    async with fastapi_app.router.lifespan_context(fastapi_app):
-        transport = httpx.ASGITransport(app=app_boundary)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client, provider.state, settings
-            # Verify Database class readiness too
-            assert isinstance(fastapi_app.state.database, Database)
+PNG_B64 = base64.b64encode(_PNG).decode()
 
 
 @pytest.mark.postgres
@@ -99,9 +18,15 @@ async def test_package_d_full_e2e_workflow(pg_app_client):
     """Exercises D1-D4 end-to-end through FastAPI and real PostgreSQL."""
     client, provider, _ = pg_app_client
 
-    editor_token = provider.token(1)
-    publisher_token = provider.token(2)
-    member_token = provider.token(3)
+    async def identify_command(request):
+        if request.method in {"POST", "PUT", "DELETE"}:
+            request.headers.setdefault("Idempotency-Key", str(uuid4()))
+
+    client.event_hooks["request"].append(identify_command)
+
+    editor_token = provider.token(604)
+    publisher_token = provider.token(601)
+    member_token = provider.token(1)
 
     # 1. D1: Create content item + EN & AR revisions + restore
     item_res = await client.post(
@@ -168,6 +93,7 @@ async def test_package_d_full_e2e_workflow(pg_app_client):
     # Same publisher cannot self-approve schedule
     self_app = await client.post(
         f"/api/v1/content/releases/{release_id}/schedule-approvals",
+        json={"expected_generation": sched.json()["schedule_generation"]},
         headers={"Authorization": f"Bearer {publisher_token}"},
     )
     assert self_app.status_code == 403
@@ -257,17 +183,24 @@ async def test_package_d_full_e2e_workflow(pg_app_client):
             json={"content_kind": "album", "slug": "e2e-album"},
         )
     ).json()["content_item_id"]
+    album_revision = await client.post(
+        f"/api/v1/content/{alb_item}/revisions",
+        headers={"Authorization": f"Bearer {editor_token}"},
+        json={"language": "en", "title": "Fixture gallery"},
+    )
+    assert album_revision.status_code == 200
     alb_rel = (
         await client.post(
             f"/api/v1/content/{alb_item}/releases",
             headers={"Authorization": f"Bearer {editor_token}"},
-            json={"revision_ids": [restored.json()["content_revision_id"]], "visibility": "restricted"},
+            json={"revision_ids": [album_revision.json()["content_revision_id"]], "visibility": "restricted"},
         )
     ).json()["content_release_id"]
     assert (
         await client.post(
-            f"/api/v1/content/releases/{alb_rel}/publish",
-            headers={"Authorization": f"Bearer {publisher_token}"},
+            f"/api/v1/albums/{alb_rel}/access-grants",
+            headers={"Authorization": f"Bearer {editor_token}"},
+            json={"person_id": str(fixture_id(60400)), "authority_evidence": "Synthetic editor"},
         )
     ).status_code == 200
     assert (
@@ -275,6 +208,12 @@ async def test_package_d_full_e2e_workflow(pg_app_client):
             f"/api/v1/albums/{alb_rel}/placements",
             headers={"Authorization": f"Bearer {editor_token}"},
             json={"placements": [{"media_asset_id": gallery_asset_id, "display_order": 1, "is_cover": True}]},
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/content/releases/{alb_rel}/publish",
+            headers={"Authorization": f"Bearer {publisher_token}"},
         )
     ).status_code == 200
 
@@ -287,7 +226,7 @@ async def test_package_d_full_e2e_workflow(pg_app_client):
     grant_res = await client.post(
         f"/api/v1/albums/{alb_rel}/access-grants",
         headers={"Authorization": f"Bearer {editor_token}"},
-        json={"person_id": str(fixture_id(3)), "authority_evidence": "participant"},
+        json={"person_id": str(fixture_id(101)), "authority_evidence": "participant"},
     )
     assert grant_res.status_code == 200
     assert (
@@ -299,7 +238,7 @@ async def test_package_d_full_e2e_workflow(pg_app_client):
         await client.post(
             "/api/v1/media-subjects",
             headers={"Authorization": f"Bearer {publisher_token}"},
-            json={"protected_designation": "Member 3", "person_id": str(fixture_id(3))},
+            json={"protected_designation": "Member 3", "person_id": str(fixture_id(101))},
         )
     ).json()["media_subject_id"]
     assert (
