@@ -69,6 +69,7 @@ def migration_files():
         "20261226005300_comms_contact_and_correspondence.sql",
         "20261226005400_comms_dispatch_integration.sql",
         "20261226005500_comms_final_acceptance.sql",
+        "20261226005600_comms_terminal_corrections.sql",
     ]
     return files
 
