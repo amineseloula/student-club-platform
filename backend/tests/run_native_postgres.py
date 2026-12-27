@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 
 from run_isolated_postgres import (
     ACCEPTANCE_FIXTURE,
+    COMMS_FIXTURE,
     CROSS_PACKAGE_FIXTURE,
     DATABASE,
     FOUNDATION_FIXTURES,
@@ -37,7 +38,7 @@ def migration_number(migration):
     return int(migration.name[8:14]) // 100
 
 
-def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
+def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False, comms_fixture_at=55):
     """Choose the baseline and the populated upgrade steps by migration number, never by list position.
 
     Returns (baseline, steps). Each step is ("migrate", files) or ("fixtures", files). A fixture group is
@@ -48,6 +49,8 @@ def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
     """
     if upgrade:
         applied = {n for n in map(migration_number, migrations) if n <= 18}
+    elif upgrade_from == 34:
+        applied = {n for n in map(migration_number, migrations) if n <= 34}
     elif upgrade_from and upgrade_from >= 30:
         applied = {n for n in map(migration_number, migrations) if n <= 20 or 30 <= n <= upgrade_from}
     elif upgrade_from:
@@ -66,6 +69,7 @@ def upgrade_plan(migrations, *, upgrade=False, upgrade_from=None, stubs=False):
             (31, [LIFECYCLE_FIXTURE]),
             (32, [CROSS_PACKAGE_FIXTURE]),
             (34, [ACCEPTANCE_FIXTURE]),
+            (comms_fixture_at, [COMMS_FIXTURE]),
         ]
     steps = []
     for needed, fixtures in groups:
@@ -86,10 +90,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True, help="Native PostgreSQL bin directory")
     parser.add_argument("--case", help="Restrict pytest to a case expression")
-    parser.add_argument(
+    browsers = parser.add_mutually_exclusive_group()
+    browsers.add_argument(
         "--identity-browser",
         action="store_true",
         help="Run Package A browser tests against the disposable API",
+    )
+    browsers.add_argument(
+        "--communications-browser",
+        action="store_true",
+        help="Run Package C browser tests against the disposable API and synthetic worker",
     )
     upgrade = parser.add_mutually_exclusive_group()
     upgrade.add_argument(
@@ -100,21 +110,34 @@ def main():
     upgrade.add_argument(
         "--upgrade-from",
         type=int,
-        choices=(13, 19, 20, 30, 31, 32, 33),
-        help="Populate 013, 019, 020, 030, 031, 032 or 033 (030-033 also hold 001-020) before upgrading",
+        choices=(13, 19, 20, 30, 31, 32, 33, 34),
+        help="Populate a selected baseline before upgrading (034 includes all integrated A/E migrations)",
     )
     parser.add_argument(
         "--membership-contract-stubs",
         action="store_true",
         help="Run Package A component tests on 019 with disposable finance doubles",
     )
+    upgrade.add_argument(
+        "--communications-upgrade-from",
+        type=int,
+        choices=(54, 55),
+        help="Exercise registration delivery and publication across a populated Package C cutover",
+    )
     args = parser.parse_args()
-    if args.identity_browser and (args.case or args.membership_contract_stubs):
+    browser = args.identity_browser or args.communications_browser
+    if browser and (args.case or args.membership_contract_stubs):
         parser.error("Browser integration requires the complete schema and its own test selection")
     if os.name != "nt":
         parser.error("Use run_isolated_postgres.py on platforms with the Docker test environment")
     pg = args.bin.resolve(strict=True)
     migrations = migration_files()
+    forward = args.communications_upgrade_from
+    if forward:
+        if browser or args.case or args.membership_contract_stubs:
+            parser.error("The Package C cutover runs its own worker and lifecycle cases")
+        cutover = {migration_number(m): m for m in migrations if 55 <= migration_number(m) <= 56}
+        migrations = [m for m in migrations if migration_number(m) <= 54]
     if args.membership_contract_stubs and args.upgrade_from in {20, 30, 31, 32, 33}:
         parser.error("The membership contract doubles apply only through migration 019")
     if args.membership_contract_stubs:
@@ -124,6 +147,7 @@ def main():
         upgrade=args.upgrade,
         upgrade_from=args.upgrade_from,
         stubs=args.membership_contract_stubs,
+        comms_fixture_at=54 if forward else 55,
     )
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
@@ -259,6 +283,9 @@ def main():
 
                 migrate(baseline, "Executed")
                 test_env = dict(os.environ, LDC_TEST_CONTEXT_KEY=proof_key, LDC_TEST_CLUSTER=cluster)
+                if args.upgrade_from in {13, 34}:
+                    psql(COMMS_FIXTURE.with_name("013c_legacy_contact_fixture.sql").read_bytes())
+                    test_env["LDC_TEST_COMMS_LEGACY"] = "1"
                 for variable, (role, group) in ROLES.items():
                     password = secrets.token_hex(24)
                     psql(
@@ -278,12 +305,19 @@ def main():
                     else:
                         for fixture in files:
                             psql(fixture.read_bytes())
+                if forward:
+                    from communications_upgrade import verify_cutover
+
+                    verify_cutover(forward, cutover, psql, test_env, ROOT / "backend")
+                    return
                 options = ["-k", args.case] if args.case else []
                 if args.membership_contract_stubs:
                     options.append("tests/modules/identity/test_membership_lifecycle.py")
+                if args.communications_browser:
+                    options.append("--communications")
                 test_driver = (
                     "import sys, runpy; sys.path.insert(0, 'tests'); runpy.run_path('tests/run_identity_browser.py', run_name='__main__')"
-                    if args.identity_browser
+                    if browser
                     else "import asyncio, sys, pytest; asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()); "
                     "raise SystemExit(pytest.main(sys.argv[1:]))"
                 )
@@ -293,15 +327,13 @@ def main():
                         "-B",
                         "-c",
                         test_driver,
-                        "-q",
-                        "-p",
-                        "no:cacheprovider",
+                        *([] if browser else ["-q", "-p", "no:cacheprovider"]),
                         *options,
                     ],
                     cwd=ROOT / "backend",
                     env=test_env,
                     # The complete suite took 121-138 s on Windows in the independent review; keep headroom.
-                    timeout=240 if args.identity_browser else 300,
+                    timeout=240 if browser else 300,
                     check=True,
                 )
             finally:

@@ -1,10 +1,12 @@
 """Serve the real disposable FastAPI application to Playwright with fixture Auth only."""
 
+import argparse
 import asyncio
 import json
 import os
 import socket
 import subprocess
+import sys
 from contextlib import aclosing
 from threading import Thread
 from time import monotonic, sleep
@@ -20,18 +22,24 @@ FRONTEND_PORT = 4179
 SUBJECTS = (1, 4, 5, 6, 7, 318, 319, 320, 321, 421)
 
 
-async def checked_settings():
+async def checked_settings(frontend_port):
     async with aclosing(target.__wrapped__()) as context:
         settings, _ = await anext(context)
         return settings.model_copy(
-            update={"cors_origins": (f"http://127.0.0.1:{FRONTEND_PORT}",), "rate_limit": 500}
+            update={"cors_origins": (f"http://127.0.0.1:{frontend_port}",), "rate_limit": 500}
         )
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--communications", action="store_true")
+    args = parser.parse_args()
+    subjects = (1, 2, 501, 504, 506) if args.communications else SUBJECTS
+    frontend_port = 4180 if args.communications else FRONTEND_PORT
+    specification = "communications-live.spec.js" if args.communications else "identity-live.spec.js"
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    settings = asyncio.run(checked_settings())
+    settings = asyncio.run(checked_settings(frontend_port))
     provider = Provider()
     app = create_app(settings, auth_transport=httpx.MockTransport(provider))
     server = uvicorn.Server(
@@ -49,6 +57,7 @@ def main():
 
         service = Thread(target=serve, daemon=True)
         service.start()
+        worker = None
         try:
             deadline = monotonic() + 15
             while not server.started and service.is_alive() and monotonic() < deadline:
@@ -64,17 +73,27 @@ def main():
             }
             browser_env.update(
                 LDC_A7_LIVE_API=base_url,
-                LDC_A7_FRONTEND_PORT=str(FRONTEND_PORT),
-                LDC_A7_SESSIONS=json.dumps({str(subject): provider.token(subject) for subject in SUBJECTS}),
+                LDC_A7_FRONTEND_PORT=str(frontend_port),
+                LDC_A7_SESSIONS=json.dumps({str(subject): provider.token(subject) for subject in subjects}),
             )
+            if args.communications:
+                worker = subprocess.Popen(
+                    [sys.executable, "-B", "-m", "app.workers"],
+                    cwd=ROOT / "backend",
+                    env={**browser_env, "LDC_WORKER_DATABASE_URL": os.environ["LDC_TEST_WORKER_URL"]},
+                    stdin=subprocess.DEVNULL,
+                )
             subprocess.run(
-                ["node", "tests/run-browser.js", "identity-live.spec.js", "--workers=1"],
+                ["node", "tests/run-browser.js", specification, "--workers=1"],
                 cwd=ROOT / "frontend",
                 env=browser_env,
                 timeout=180,
                 check=True,
             )
         finally:
+            if worker is not None:
+                worker.terminate()
+                worker.wait(timeout=10)
             server.should_exit = True
             service.join(timeout=10)
 

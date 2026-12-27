@@ -129,12 +129,18 @@ class Worker:
         logger.info("worker_outcome=%s lease_current=%s", result, finished)
         return Step(result, not finished)
 
-    async def run(self, stop: asyncio.Event, *, poll_seconds: float = 1) -> None:
+    async def run(
+        self,
+        stop: asyncio.Event,
+        *,
+        poll_seconds: float = 1,
+        step: Callable[[], Awaitable[object | None]] | None = None,
+    ) -> None:
         if not 0.05 <= poll_seconds <= 60:
             raise ValueError("Invalid poll interval")
         while not stop.is_set():
             try:
-                if await self.step() is not None:
+                if await (step or self.step)() is not None:
                     continue
             except ApiError:
                 logger.warning("worker_database_unavailable")
