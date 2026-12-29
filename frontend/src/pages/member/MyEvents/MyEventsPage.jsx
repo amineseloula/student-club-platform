@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { eventsApi } from '../../../services/eventsApi';
 import styles from './MyEventsPage.module.css';
 import lacLg from '../../../assets/member/lac-lg.jpg';
 import volleyLg from '../../../assets/member/volleyball-lg.jpg';
@@ -7,7 +8,7 @@ import soireeThumb from '../../../assets/member/soiree-thumb.jpg';
 export default function MyEventsPage() {
   const [activeTab, setActiveTab] = useState('inscrits');
 
-  const events = [
+  const [events, setEvents] = useState([
     {
       id: 'lac-noir',
       title: 'Sortie Lac Noir',
@@ -44,7 +45,38 @@ export default function MyEventsPage() {
       statusType: 'confirm',
       hasQr: false
     }
-  ];
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    eventsApi.myRegistrations('fr')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.items) && res.items.length > 0) {
+          setEvents(
+            res.items.map((item) => {
+              const dt = new Date(item.start);
+              return {
+                id: item.event_id,
+                registrationId: item.registration_id,
+                title: item.event_title,
+                day: String(dt.getUTCDate()),
+                month: dt.toLocaleString('fr-FR', { month: 'short', timeZone: 'UTC' }).toUpperCase(),
+                date: dt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+                location: item.location,
+                image: lacLg,
+                status: item.standing === 'waitlisted' ? "LISTE D'ATTENTE" : item.standing.toUpperCase(),
+                statusType: item.standing === 'waitlisted' ? 'waitlist' : 'confirm',
+                hasQr: Boolean(item.ticket_id),
+              };
+            })
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className={styles.container}>

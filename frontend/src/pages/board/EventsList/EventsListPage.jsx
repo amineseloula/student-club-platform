@@ -9,6 +9,7 @@ import SearchInput from '../../../components/SearchInput/SearchInput';
 import SegmentedControl from '../../../components/SegmentedControl/SegmentedControl';
 import Toolbar from '../../../components/Toolbar/Toolbar';
 import { duplicateEvent, getEvents } from '../../../mocks/events';
+import { eventsApi } from '../../../services/eventsApi';
 import { clearFlash, peekFlash } from '../../../utils/flash';
 import styles from './EventsListPage.module.css';
 
@@ -30,6 +31,38 @@ export default function EventsListPage() {
   // Show the message left by the previous page (e.g. "Event published") once, then clear it.
   const [message, setMessage] = useState(peekFlash);
   useEffect(() => clearFlash(), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    eventsApi.listStaffEvents('en')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.items) && res.items.length > 0) {
+          setEvents(
+            res.items.map((item) => ({
+              id: item.event_id,
+              name: item.title,
+              date: item.start ? String(item.start).slice(0, 10) : '',
+              location: item.location || '',
+              capacity: item.seat_limit,
+              registered: item.reserved_seats || 0,
+              price: Number(item.price || 0),
+              status:
+                item.standing === 'published'
+                  ? item.seat_limit && item.reserved_seats >= item.seat_limit
+                    ? 'full'
+                    : 'open'
+                  : item.standing === 'draft'
+                    ? 'draft'
+                    : 'past',
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const allowedStatuses = STATUS_TABS.find((tab) => tab.value === statusTab).statuses;
   const query = search.trim().toLowerCase();

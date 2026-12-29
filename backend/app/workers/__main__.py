@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.database import Database
 from app.modules.communications.worker import CommsWorker
+from app.modules.events.worker import EventsWorker
 from app.workers.runner import Worker
 
 
@@ -21,6 +22,7 @@ async def main(once: bool, lease_seconds: int) -> None:
     db = Database(settings, worker=True)
     worker = Worker(db, lease_seconds=lease_seconds)
     communications = CommsWorker(db, capture=worker.capture, lease_seconds=lease_seconds, consume_events=True)
+    events = EventsWorker(db)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -28,6 +30,7 @@ async def main(once: bool, lease_seconds: int) -> None:
         # Give both queues a turn even under sustained load.
         shared = await worker.step()
         comms = await communications.step()
+        evts = await events.step()
         async with db.transaction() as connection:
             cms = None
             # C cutovers deliberately start the same worker before D is installed.
@@ -39,7 +42,7 @@ async def main(once: bool, lease_seconds: int) -> None:
                 published = await connection.scalar(text("SELECT ldc_content_api.run_due_publication()"))
                 cleaned = await connection.scalar(text("SELECT ldc_content_api.run_asset_cleanup()"))
                 cms = True if published or cleaned else None
-        return comms or shared or cms
+        return comms or shared or cms or evts
 
     def shutdown(*_) -> None:
         loop.call_soon_threadsafe(stop.set)
