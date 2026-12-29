@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getPublicEvents, PUBLIC_EVENT_CATEGORIES } from '../../../mocks/publicData';
+import { eventsApi } from '../../../services/eventsApi';
 import styles from './PublicEventsPage.module.css';
 
 const STATUS_DISPLAY = {
@@ -25,7 +26,40 @@ export default function PublicEventsPage() {
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'calendar'
   const [monthIdx, setMonthIdx] = useState(2); // April 2025 default
 
-  const events = useMemo(() => getPublicEvents(), []);
+  const [events, setEvents] = useState(() => getPublicEvents());
+
+  useEffect(() => {
+    let cancelled = false;
+    eventsApi.listPublicEvents({ language: 'fr' })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.items) && res.items.length > 0) {
+          setEvents(
+            res.items.map((item) => ({
+              id: item.event_id,
+              title: item.title,
+              category: item.category_label || 'general',
+              location: item.location,
+              date: String(item.start).slice(0, 10),
+              status:
+                item.standing === 'cancelled'
+                  ? 'cancelled'
+                  : item.available_seats === 0
+                    ? 'full'
+                    : new Date(item.finish) < new Date()
+                      ? 'past'
+                      : 'open',
+              price: Number(item.price || 0),
+              seatsLeft: item.available_seats,
+              seatLimit: item.seat_limit,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const filteredEvents = useMemo(() => {
     const query = search.trim().toLowerCase();

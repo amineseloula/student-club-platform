@@ -79,6 +79,9 @@ def migration_files():
         "20261226006300_content_publication_and_delivery.sql",
         "20261226006400_content_review_and_access.sql",
         "20261226006500_content_album_management.sql",
+        "20261229004000_events_owner_and_catalog.sql",
+        "20261229004100_events_registrations_fifo_and_paid.sql",
+        "20261229004200_events_attendance_feedback_certificates.sql",
     ]
     return files
 
